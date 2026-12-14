@@ -20,13 +20,6 @@ export const HEADER = {
 export const REQUEST_SCHEMA_URL =
   "https://x401.proof.com/spec/0.2.0/schemas/request.json";
 
-/**
- * The `$schema` value that SDKs emitted before the spec moved the schema to
- * x401.proof.com. Accepted on decode only, for Verifiers that still emit it.
- */
-export const LEGACY_REQUEST_SCHEMA_URL =
-  "https://x401.id/spec/schemas/request.json";
-
 export const EMBEDDED_DATA_VALUE = "application/json;x401=proof-required";
 
 export const TOKEN_EXCHANGE_GRANT_TYPE =

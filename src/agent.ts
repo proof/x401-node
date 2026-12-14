@@ -1,7 +1,6 @@
 import {
   EMBEDDED_DATA_VALUE,
   HEADER,
-  LEGACY_REQUEST_SCHEMA_URL,
   REQUEST_SCHEMA_URL,
   RESULT_ARTIFACT_SUBJECT_TOKEN_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
@@ -107,11 +106,10 @@ export function detectProofRequirement(
   if (input.body) {
     const match = input.body.match(EMBEDDED_RE);
     if (match && match[1] !== undefined) {
-      const json = decodeHtmlEntities(match[1].trim());
-      const parsed: unknown = JSON.parse(json);
+      const parsed: unknown = JSON.parse(match[1].trim());
       if (!hasEmbeddedRequestSchema(parsed)) {
         throw new X401ValidationError(
-          `embedded x401 payload "$schema" must be "${REQUEST_SCHEMA_URL}" (or the legacy "${LEGACY_REQUEST_SCHEMA_URL}").`,
+          `embedded x401 payload "$schema" must be "${REQUEST_SCHEMA_URL}".`,
         );
       }
       return {
@@ -123,30 +121,13 @@ export function detectProofRequirement(
   return null;
 }
 
-const EMBEDDED_REQUEST_SCHEMA_URLS: readonly unknown[] = [
-  REQUEST_SCHEMA_URL,
-  LEGACY_REQUEST_SCHEMA_URL,
-];
-
 function hasEmbeddedRequestSchema(value: unknown): boolean {
   return (
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
-    EMBEDDED_REQUEST_SCHEMA_URLS.includes(
-      (value as { $schema?: unknown }).$schema,
-    )
+    (value as { $schema?: unknown }).$schema === REQUEST_SCHEMA_URL
   );
-}
-
-function decodeHtmlEntities(value: string): string {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&#x27;/gi, "'")
-    .replace(/&amp;/g, "&");
 }
 
 /**

@@ -527,17 +527,6 @@ test("embedHtmlData writes < and & as JSON escapes and the agent reads them back
   assert.equal(detected?.payload.request_id, "a<b&c");
 });
 
-test("agent accepts an embedded <data> requirement with the legacy $schema", () => {
-  const embedded = {
-    $schema: "https://x401.id/spec/schemas/request.json",
-    ...buildRequirement(),
-  };
-  const detected = agent.detectProofRequirement({
-    body: `<data value="application/json;x401=proof-required" hidden>${JSON.stringify(embedded)}</data>`,
-  });
-  assert.equal(detected?.source, "embedded");
-});
-
 test("Result Artifact credential_result must have a known protocol and object data", () => {
   for (const credentialResult of [
     { protocol: "openid4vp", data: { vp_token: "x" } },
@@ -641,19 +630,6 @@ test("parseX401Payload rejects an openid4vp-v1-signed data.request that is not a
   );
 });
 
-test("embedHtmlData replaces a legacy $schema with the current URL", () => {
-  const legacy = {
-    $schema: "https://x401.id/spec/schemas/request.json",
-    ...buildRequirement(),
-  };
-  const html = verifier.embedHtmlData(legacy);
-  const inner = html.replace(/^<data[^>]*>/, "").replace(/<\/data>$/, "");
-  assert.equal(
-    JSON.parse(inner).$schema,
-    "https://x401.proof.com/spec/0.2.0/schemas/request.json",
-  );
-});
-
 test("encodeDeploymentResult accepts an undefined error member", () => {
   const encoded = verifier.encodeDeploymentResult({
     accepted: true,
@@ -663,4 +639,18 @@ test("encodeDeploymentResult accepts an undefined error member", () => {
     kind: "deployment",
     result: { accepted: true },
   });
+});
+
+test("agent rejects an embedded <data> requirement with the legacy $schema", () => {
+  const embedded = {
+    $schema: "https://x401.id/spec/schemas/request.json",
+    ...buildRequirement(),
+  };
+  assert.throws(
+    () =>
+      agent.detectProofRequirement({
+        body: `<data value="application/json;x401=proof-required" hidden>${JSON.stringify(embedded)}</data>`,
+      }),
+    /embedded x401 payload "\$schema"/,
+  );
 });
