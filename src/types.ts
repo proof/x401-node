@@ -43,9 +43,13 @@ export interface CredentialRequestOptions {
 
 /** The `{ protocol, data }` result a Credential Manager returns. */
 export interface CredentialResult {
-  protocol: string;
-  /** Credential Manager-returned result material. Opaque to x401. */
-  data: JsonValue;
+  /** The protocol of the request entry that the result answers. */
+  protocol: DCApiProtocol;
+  /**
+   * Protocol-specific result data, such as `{ vp_token }`, or `{ response }`
+   * for an encrypted response. Opaque to x401.
+   */
+  data: JsonObject;
 }
 
 /** OAuth token-exchange metadata carried in `oauth`. */
@@ -90,9 +94,9 @@ export interface X401Payload {
 export interface ResultArtifact {
   /** Inline credential result. Mutually exclusive with `credential_result_uri`. */
   credential_result?: CredentialResult;
-  /** HTTPS URL the Verifier dereferences to fetch the credential result. */
+  /** Agent-supplied HTTPS URL the Verifier dereferences to fetch the credential result. */
   credential_result_uri?: string;
-  /** RFC 3339 time after which `credential_result_uri` is no longer valid. */
+  /** RFC 3339 time after which `credential_result_uri` is no longer served. */
   expires_at?: string;
   request_id?: string;
   /** Optional Agent Identifier, when the deployment binds the Agent to the retry. */
@@ -107,6 +111,17 @@ export interface X401TokenObject {
   access_token: string;
 }
 
+/**
+ * A deployment-defined object carried in the PROOF-RESULT header. It never
+ * carries an `error` member: an object with one is an x401 Error Object.
+ */
+export type X401DeploymentResult = JsonObject & { error?: never };
+
+/** The decoded PROOF-RESULT header value. */
+export type X401ProofResult =
+  | { kind: "error"; error: X401ErrorObject }
+  | { kind: "deployment"; result: X401DeploymentResult };
+
 /** The x401 Error Object carried in the PROOF-RESULT header. */
 export interface X401ErrorObject {
   scheme: typeof X401_SCHEME;
@@ -120,9 +135,10 @@ export interface X401ErrorObject {
 /** OAuth 2.0 Token Exchange response that returns an x401 Verification Token. */
 export interface TokenExchangeResponse {
   access_token: string;
-  issued_token_type?: string;
+  issued_token_type: string;
   token_type: string;
   expires_in?: number;
+  /** REQUIRED when it differs from the scope the Agent requested (RFC 8693 section 2.2.1). */
   scope?: string;
   x401?: JsonObject;
 }

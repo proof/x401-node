@@ -265,13 +265,16 @@ const payload = verifier.buildPayload({
 ```
 
 Verify the Digital ID in the `PROOF-RESPONSE` header. Proof sends it by reference, so fetch
-`credential_result_uri` when it is set:
+`credential_result_uri` when it is set. The Agent chooses this URL, so the fetch must fail on a
+redirect.
 
 ```js
 const artifact = verifier.decodeResultArtifact(proofResponse);
 const credentialResult =
   artifact.credential_result ??
-  (await (await fetch(artifact.credential_result_uri)).json());
+  (await (
+    await fetch(artifact.credential_result_uri, { redirect: "error" })
+  ).json());
 
 const presentation = await createVerifier(config).verifyVPToken({
   encodedVPToken: credentialResult.data.vp_token,
@@ -299,6 +302,7 @@ the wallet on the user's device.
 | `verifier.parseTokenExchange`        | Reads a token exchange request                                      |
 | `verifier.buildErrorObject`          | Builds a rejection                                                  |
 | `verifier.encodeErrorObject`         | Encodes a rejection for the `PROOF-RESULT` header                   |
+| `verifier.encodeDeploymentResult`    | Encodes your own object for the `PROOF-RESULT` header               |
 | `agent.detectProofRequirement`       | Reads the proof request from a response's headers or HTML           |
 | `agent.decodePayload`                | Decodes a `PROOF-REQUEST` header                                    |
 | `agent.getCredentialRequestOptions`  | Returns the argument for `navigator.credentials.get()`              |
@@ -311,7 +315,8 @@ the wallet on the user's device.
 | `agent.parseTokenExchangeResponse`   | Reads the token endpoint's response                                 |
 | `agent.buildTokenObject`             | Builds a token for the `PROOF-RESPONSE` header                      |
 | `agent.encodeTokenObject`            | Encodes a token for the `PROOF-RESPONSE` header                     |
-| `agent.decodeErrorObject`            | Decodes a `PROOF-RESULT` header                                     |
+| `agent.decodeErrorObject`            | Decodes a rejection in a `PROOF-RESULT` header                      |
+| `agent.decodeProofResult`            | Decodes a `PROOF-RESULT` header as a rejection or your own object   |
 | `HEADER`                             | The header names: `PROOF_REQUEST`, `PROOF_RESPONSE`, `PROOF_RESULT` |
 | `DC_API_PROTOCOL`                    | The credential request protocols: `SIGNED`, `UNSIGNED`              |
 | `X401ValidationError`                | Thrown when a message does not follow the x401 specification        |

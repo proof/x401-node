@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://x401.proof.com/spec/0.2.0/schemas/response.json",
+  "title": "x401 Proof Response Value",
+  "description": "Schema for the JSON object that a PROOF-RESPONSE header field carries, base64url-encoded: a Result Artifact or an x401 Token Object.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/resultArtifact"
+    },
+    {
+      "$ref": "#/$defs/tokenObject"
+    }
+  ],
+  "$defs": {
+    "credentialResult": {
+      "type": "object",
+      "required": [
+        "protocol",
+        "data"
+      ],
+      "description": "The Credential Result, as the { protocol, data } object that the Digital Credentials API produces.",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "openid4vp-v1-signed",
+            "openid4vp-v1-unsigned"
+          ],
+          "description": "The DC API protocol identifier of the request entry that the result answers."
+        },
+        "data": {
+          "type": "object",
+          "description": "Protocol-specific result data, such as { \"vp_token\": { ... } } or, for an encrypted response, { \"response\": \"<JWE>\" }."
+        }
+      }
+    },
+    "resultArtifact": {
+      "type": "object",
+      "description": "A Result Artifact. It carries the Credential Result inline in credential_result or by reference in credential_result_uri.",
+      "oneOf": [
+        {
+          "required": [
+            "credential_result"
+          ],
+          "properties": {
+            "credential_result": true
+          }
+        },
+        {
+          "required": [
+            "credential_result_uri"
+          ],
+          "properties": {
+            "credential_result_uri": true
+          }
+        }
+      ],
+      "properties": {
+        "credential_result": {
+          "$ref": "#/$defs/credentialResult"
+        },
+        "credential_result_uri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "An HTTPS URL, supplied by the Agent, that the Verifier dereferences with GET to fetch the Credential Result."
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 time after which credential_result_uri is no longer served."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "The x401 request_id, when present."
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "An Agent Identifier for the HTTP caller, when the deployment binds the Agent to the retry."
+        }
+      },
+      "additionalProperties": false
+    },
+    "tokenObject": {
+      "type": "object",
+      "required": [
+        "scheme",
+        "version",
+        "token_type",
+        "access_token"
+      ],
+      "description": "An x401 Token Object, which carries a Verification Token.",
+      "properties": {
+        "scheme": {
+          "type": "string",
+          "const": "x401",
+          "description": "MUST be the string \"x401\"."
+        },
+        "version": {
+          "type": "string",
+          "description": "The x401 token object version."
+        },
+        "token_type": {
+          "type": "string",
+          "description": "The token type of the Verification Token. For Verification Tokens defined by this specification, the value is \"Bearer\"."
+        },
+        "access_token": {
+          "type": "string",
+          "description": "The Verification Token issued to the Agent."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

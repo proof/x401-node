@@ -13,7 +13,9 @@
         "format": "jwt_vc_json",
         "meta": {
           "type_values": [
-            "FinancialCustomerCredential"
+            [
+              "FinancialCustomerCredential"
+            ]
           ]
         },
         "claims": [
@@ -32,5 +34,5 @@
     ]
   },
   "client_metadata": {},
-  "exp": 1746557100
+  "exp": 1778093100
 }
