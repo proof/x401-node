@@ -1,5 +1,4 @@
 import {
-  DC_API_PROTOCOL,
   EMBEDDED_DATA_VALUE,
   REQUEST_SCHEMA_URL,
   RESULT_ARTIFACT_SUBJECT_TOKEN_TYPE,
@@ -9,7 +8,9 @@ import {
 } from "./constants.ts";
 import { decodeProofHeader, encodeJson } from "./encoding.ts";
 import {
+  assertErrorUri,
   parseResultArtifact,
+  parseX401Payload,
   parseX401TokenObject,
   X401ValidationError,
 } from "./validate.ts";
@@ -19,12 +20,11 @@ import type {
   OAuthMetadata,
   PaymentObject,
   ResultArtifact,
+  X401CustomResult,
   X401ErrorObject,
   X401Payload,
   X401TokenObject,
 } from "./types.ts";
-
-const DC_API_PROTOCOLS: readonly string[] = Object.values(DC_API_PROTOCOL);
 
 interface BuildPayloadInput {
   /**
@@ -44,20 +44,7 @@ interface BuildPayloadInput {
 }
 
 export function buildPayload(input: BuildPayloadInput): X401Payload {
-  const requests = input.credentialRequirements.digital.requests;
-  if (!Array.isArray(requests) || requests.length === 0) {
-    throw new X401ValidationError(
-      "credential_requirements.digital.requests must be a non-empty array.",
-    );
-  }
-  for (const entry of requests) {
-    if (!DC_API_PROTOCOLS.includes(entry.protocol)) {
-      throw new X401ValidationError(
-        `request protocol must be one of ${DC_API_PROTOCOLS.join(", ")}.`,
-      );
-    }
-  }
-  return {
+  return parseX401Payload({
     scheme: X401_SCHEME,
     version: X401_VERSION,
     credential_requirements: input.credentialRequirements,
@@ -67,7 +54,7 @@ export function buildPayload(input: BuildPayloadInput): X401Payload {
       satisfied_requirements: input.satisfiedRequirements,
     }),
     ...(input.payment !== undefined && { payment: input.payment }),
-  };
+  });
 }
 
 export function encodePayload(payload: X401Payload): string {
@@ -76,17 +63,13 @@ export function encodePayload(payload: X401Payload): string {
 
 export function embedHtmlData(payload: X401Payload): string {
   const json = JSON.stringify(
-    { $schema: REQUEST_SCHEMA_URL, ...payload },
+    { ...payload, $schema: REQUEST_SCHEMA_URL },
     null,
     2,
-  );
-  return `<data value="${EMBEDDED_DATA_VALUE}" hidden>${escapeHtml(json)}</data>`;
-}
-
-// Escape only `&` and `<`; leaving quotes and `>` keeps the embedded text directly
-// readable as JSON, which the spec requires of the `<data>` content.
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  )
+    .replace(/</g, "\\u003c")
+    .replace(/&/g, "\\u0026");
+  return `<data value="${EMBEDDED_DATA_VALUE}" hidden>${json}</data>`;
 }
 
 export function decodeResultArtifact(
@@ -146,6 +129,9 @@ interface BuildErrorInput {
 }
 
 export function buildErrorObject(input: BuildErrorInput): X401ErrorObject {
+  if (input.error_uri !== undefined) {
+    assertErrorUri(input.error_uri);
+  }
   return {
     scheme: X401_SCHEME,
     version: X401_VERSION,
@@ -160,4 +146,17 @@ export function buildErrorObject(input: BuildErrorInput): X401ErrorObject {
 
 export function encodeErrorObject(error: X401ErrorObject): string {
   return encodeJson(error);
+}
+
+/**
+ * Encodes a custom object, defined by the Verifier, for the PROOF-RESULT header. It must not
+ * carry an `error` member: use `buildErrorObject` to report a failure.
+ */
+export function encodeCustomResult(result: X401CustomResult): string {
+  if (result.error !== undefined) {
+    throw new X401ValidationError(
+      "a custom PROOF-RESULT object must not carry an error member.",
+    );
+  }
+  return encodeJson(result);
 }

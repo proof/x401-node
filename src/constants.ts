@@ -17,7 +17,8 @@ export const HEADER = {
   PROOF_RESULT: "PROOF-RESULT",
 } as const;
 
-export const REQUEST_SCHEMA_URL = "https://x401.id/spec/schemas/request.json";
+export const REQUEST_SCHEMA_URL =
+  "https://x401.proof.com/spec/0.2.0/schemas/request.json";
 
 export const EMBEDDED_DATA_VALUE = "application/json;x401=proof-required";
 
@@ -27,6 +28,6 @@ export const TOKEN_EXCHANGE_GRANT_TYPE =
 export const RESULT_ARTIFACT_SUBJECT_TOKEN_TYPE =
   "urn:x401:params:oauth:token-type:result_artifact";
 
-/** RECOMMENDED `issued_token_type` value for a Bearer Verification Token (RFC 8693). */
+/** `issued_token_type` value for a Bearer Verification Token (RFC 8693). */
 export const ACCESS_TOKEN_TYPE =
   "urn:ietf:params:oauth:token-type:access_token";

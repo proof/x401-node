@@ -2,6 +2,12 @@
   "request_id": "proof-template-financial-customer-v1",
   "credential_result": {
     "protocol": "openid4vp-v1-signed",
-    "data": "<credential-manager-returned-result>"
+    "data": {
+      "vp_token": {
+        "financial_customer": [
+          "<presentation>"
+        ]
+      }
+    }
   }
 }

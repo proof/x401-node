@@ -12,6 +12,7 @@ import {
   assertReturnUri,
   parseX401ErrorObject,
   parseX401Payload,
+  parseX401ProofResult,
   X401ValidationError,
 } from "./validate.ts";
 import type { ReturnUriOptions } from "./validate.ts";
@@ -24,6 +25,7 @@ import type {
   TokenExchangeResponse,
   X401ErrorObject,
   X401Payload,
+  X401ProofResult,
   X401TokenObject,
 } from "./types.ts";
 
@@ -66,6 +68,14 @@ export function decodeErrorObject(headerValue: string): X401ErrorObject {
   return parseX401ErrorObject(decodeProofHeader(headerValue));
 }
 
+/**
+ * Decodes a PROOF-RESULT header. A value with an `error` member is the x401
+ * Error Object; any other value is a custom object that the Verifier defines.
+ */
+export function decodeProofResult(headerValue: string): X401ProofResult {
+  return parseX401ProofResult(decodeProofHeader(headerValue));
+}
+
 interface DetectInput {
   /** Response headers (Headers, plain object, or entry list). */
   headers?: HeadersInput;
@@ -96,8 +106,7 @@ export function detectProofRequirement(
   if (input.body) {
     const match = input.body.match(EMBEDDED_RE);
     if (match && match[1] !== undefined) {
-      const json = decodeHtmlEntities(match[1].trim());
-      const parsed: unknown = JSON.parse(json);
+      const parsed: unknown = JSON.parse(match[1].trim());
       if (!hasEmbeddedRequestSchema(parsed)) {
         throw new X401ValidationError(
           `embedded x401 payload "$schema" must be "${REQUEST_SCHEMA_URL}".`,
@@ -112,25 +121,13 @@ export function detectProofRequirement(
   return null;
 }
 
-function hasEmbeddedRequestSchema(
-  value: unknown,
-): value is { $schema: typeof REQUEST_SCHEMA_URL } {
+function hasEmbeddedRequestSchema(value: unknown): boolean {
   return (
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
     (value as { $schema?: unknown }).$schema === REQUEST_SCHEMA_URL
   );
-}
-
-function decodeHtmlEntities(value: string): string {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&#x27;/gi, "'")
-    .replace(/&amp;/g, "&");
 }
 
 /**
@@ -189,9 +186,12 @@ export function buildResultArtifact(
 }
 
 interface BuildResultArtifactReferenceInput {
-  /** HTTPS URL the Verifier dereferences to fetch the credential result. */
+  /**
+   * HTTPS URL the Verifier dereferences to fetch the credential result. The
+   * Agent supplies it, and it must be unique for each result.
+   */
   credentialResultUri: string;
-  /** RFC 3339 time after which the reference is no longer valid. */
+  /** RFC 3339 time after which the URL is no longer served. */
   expiresAt?: string;
   /** Stable verifier-defined identifier for the proof template, when correlating. */
   requestId?: string;
@@ -262,6 +262,9 @@ export function parseTokenExchangeResponse(
   const record = value as Record<string, unknown>;
   if (typeof record.access_token !== "string") {
     throw new Error("x401: token response is missing access_token.");
+  }
+  if (typeof record.issued_token_type !== "string") {
+    throw new Error("x401: token response is missing issued_token_type.");
   }
   if (typeof record.token_type !== "string") {
     throw new Error("x401: token response is missing token_type.");

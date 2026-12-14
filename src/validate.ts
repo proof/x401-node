@@ -4,6 +4,7 @@ import type {
   ResultArtifact,
   X401ErrorObject,
   X401Payload,
+  X401ProofResult,
   X401TokenObject,
 } from "./types.ts";
 
@@ -102,6 +103,14 @@ export function parseX401Payload(
     if (!isObject(entry.data)) {
       throw new X401ValidationError("request data must be an object.");
     }
+    if (
+      entry.protocol === DC_API_PROTOCOL.SIGNED &&
+      !isString(entry.data.request)
+    ) {
+      throw new X401ValidationError(
+        `${DC_API_PROTOCOL.SIGNED} request data must contain a request string.`,
+      );
+    }
   }
   if (value.oauth !== undefined) {
     assertOAuthMetadata(value.oauth);
@@ -142,12 +151,18 @@ export function parseResultArtifact(
     if (
       !isObject(result) ||
       !isString(result.protocol) ||
-      result.data === undefined
+      !DC_API_PROTOCOLS.includes(result.protocol) ||
+      !isObject(result.data)
     ) {
       throw new X401ValidationError(
-        "Result Artifact credential_result must be a { protocol, data } object.",
+        `Result Artifact credential_result must be a { protocol, data } object with protocol one of ${DC_API_PROTOCOLS.join(", ")} and data an object.`,
       );
     }
+  }
+  if (value.expires_at !== undefined && !isString(value.expires_at)) {
+    throw new X401ValidationError(
+      "Result Artifact expires_at must be an RFC 3339 string.",
+    );
   }
   if (hasUri && !isAllowedUri(value.credential_result_uri, options)) {
     throw new X401ValidationError(
@@ -194,4 +209,28 @@ export function parseX401ErrorObject(value: unknown): X401ErrorObject {
     throw new X401ValidationError("x401 Error Object error code is required.");
   }
   return value as unknown as X401ErrorObject;
+}
+
+/**
+ * Asserts `error_uri` is an https URL, as the x401 Error Object schema
+ * (Appendix E) requires.
+ */
+export function assertErrorUri(errorUri: unknown): void {
+  if (!isAllowedUri(errorUri)) {
+    throw new X401ValidationError("error_uri must be an https URL.");
+  }
+}
+
+/**
+ * Parses a PROOF-RESULT value. An object with an `error` member is the x401
+ * Error Object; any other object is a custom object that the Verifier defines.
+ */
+export function parseX401ProofResult(value: unknown): X401ProofResult {
+  if (!isObject(value)) {
+    throw new X401ValidationError("PROOF-RESULT value must be a JSON object.");
+  }
+  if (value.error !== undefined) {
+    return { kind: "error", error: parseX401ErrorObject(value) };
+  }
+  return { kind: "custom", result: value };
 }

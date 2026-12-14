@@ -2,7 +2,7 @@
  * Sync spec-authored ground truth into `spec/`.
  *
  * Fetches `spec.md` from the proof/x401 repo at a pinned git ref, extracts the
- * Appendix C JSON Schema and every JSON example block, classifies them by content,
+ * Appendix C, D and E JSON Schemas and every JSON example block, classifies them by content,
  * and writes them to `spec/fixtures/`. Also refreshes `spec/SPEC_SOURCE.json`.
  *
  * Usage:
@@ -26,6 +26,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SPEC_DIR = join(ROOT, "spec");
 const FIXTURES_DIR = join(SPEC_DIR, "fixtures");
 const SOURCE_FILE = join(SPEC_DIR, "SPEC_SOURCE.json");
+/** Appendix C (request), D (response) and E (result), keyed by the `$id` file name. */
+const SCHEMA_FIXTURES = ["request", "response", "result"] as const;
 
 interface SpecSource {
   repo: string;
@@ -104,17 +106,23 @@ function main(): void {
   let payloads = 0;
   let resultArtifacts = 0;
   let oid4vpRequests = 0;
-  let schemaFound = false;
+  const schemasFound = new Set<string>();
 
   for (const obj of parsed) {
     if (!isObject(obj)) continue;
     if (
       typeof obj["$schema"] === "string" &&
       obj["$schema"].includes("json-schema.org") &&
-      obj["title"] !== undefined
+      typeof obj["$id"] === "string"
     ) {
-      write("request.schema.json", obj);
-      schemaFound = true;
+      const name = SCHEMA_FIXTURES.find((n) =>
+        (obj["$id"] as string).endsWith(`/${n}.json`),
+      );
+      if (name === undefined) {
+        throw new Error(`Unknown spec JSON Schema $id: ${obj["$id"]}`);
+      }
+      write(`${name}.schema.json`, obj);
+      schemasFound.add(name);
     } else if (obj["scheme"] === "x401") {
       if (obj["credential_requirements"] !== undefined) {
         write(`payload-${++payloads}.json`, obj);
@@ -134,8 +142,10 @@ function main(): void {
     }
   }
 
-  if (!schemaFound) {
-    throw new Error("Appendix C JSON Schema not found in spec.md.");
+  for (const name of SCHEMA_FIXTURES) {
+    if (!schemasFound.has(name)) {
+      throw new Error(`The ${name} JSON Schema is not in spec.md.`);
+    }
   }
   if (payloads === 0) {
     throw new Error("No x401 payload examples found in spec.md.");

@@ -1,20 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://x401.id/spec/schemas/request.json",
+  "$id": "https://x401.proof.com/spec/0.2.0/schemas/request.json",
   "title": "x401 Proof Requirement Payload",
   "description": "Schema for an x401 proof requirement payload as defined by the x401 specification.",
   "type": "object",
   "required": [
     "scheme",
     "version",
-    "credential_requirements",
-    "oauth"
+    "credential_requirements"
   ],
   "properties": {
     "$schema": {
       "type": "string",
       "format": "uri",
-      "description": "Optional informational marker. When the payload is embedded in HTML as a <data> element, this SHOULD be set to https://x401.id/spec/schemas/request.json so that content processors can recognize the object as an x401 proof requirement."
+      "description": "Informational marker, optional in the PROOF-REQUEST header form. When the payload is embedded in HTML as a <data> element, this MUST be set to https://x401.proof.com/spec/0.2.0/schemas/request.json so that content processors can recognize the object as an x401 proof requirement."
     },
     "scheme": {
       "type": "string",
@@ -49,6 +48,26 @@
                   "protocol",
                   "data"
                 ],
+                "if": {
+                  "properties": {
+                    "protocol": {
+                      "const": "openid4vp-v1-signed"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "request"
+                      ],
+                      "properties": {
+                        "request": true
+                      }
+                    }
+                  }
+                },
                 "properties": {
                   "protocol": {
                     "type": "string",
@@ -80,6 +99,7 @@
       "required": [
         "token_endpoint"
       ],
+      "description": "Optional OAuth token exchange metadata. Present only when the Verifier supports exchanging a Result Artifact for a Verification Token on the route; its absence means no token exchange is offered.",
       "properties": {
         "token_endpoint": {
           "type": "string",
@@ -112,6 +132,7 @@
     "return_uri": {
       "type": "string",
       "format": "uri",
+      "pattern": "^https://",
       "description": "Optional. Added by a relaying intermediary (never by the Verifier) to tell a remote handler where to POST the credential result. See Relayed Delivery to a Remote Handler."
     },
     "payment": {

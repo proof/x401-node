@@ -26,7 +26,9 @@ export type {
   ResultArtifact,
   TokenExchangeRequest,
   TokenExchangeResponse,
+  X401CustomResult,
   X401ErrorObject,
   X401Payload,
+  X401ProofResult,
   X401TokenObject,
 } from "./types.ts";

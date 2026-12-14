@@ -59,7 +59,7 @@ x401 defines proof requirement semantics only. When payment is required, impleme
 
 ## Introduction
 
-HTTP provides a standard challenge mechanism for authentication via `401 Unauthorized` and `WWW-Authenticate`, but it does not define a general-purpose, machine-readable protocol for route-scoped proof requirements such as:
+HTTP has an established challenge model for authentication — a `401 Unauthorized` response carrying a `WWW-Authenticate` challenge — but that model is scoped to negotiating an authentication scheme and does not define a general-purpose, machine-readable protocol for route-scoped proof requirements such as:
 
 - proving personhood
 - proving country of residency
@@ -68,9 +68,11 @@ HTTP provides a standard challenge mechanism for authentication via `401 Unautho
 - proving organizational standing
 - proving workload identity attributes
 
+x401 does not extend or overload that model. It carries proof requirements in a dedicated `PROOF-REQUEST` header field and treats the response status code as independent of the proof requirement, so an x401 requirement can coexist with any existing `WWW-Authenticate`-based authentication on the same route; see [Status Code Independence](#status-code-independence).
+
 At the same time, OpenID4VP, DCQL, OAuth, OpenID4VCI, and the W3C Digital Credentials API define interoperable mechanisms for requesting presentations, evaluating credential requirements, invoking Credential Managers, issuing access tokens, and issuing credentials, but they are not themselves an HTTP route proof requirement protocol.
 
-x401 fills that gap by defining an HTTP-native wrapper that:
+x401 defines an HTTP-native wrapper that:
 
 - signals proof requirements at the protected route
 - carries x401 proof objects as base64url values in dedicated proof header fields
@@ -89,7 +91,7 @@ The goals of x401 are:
 
 1. Define a route-scoped proof requirement for HTTP resources.
 2. Carry a composed, valid Digital Credentials request, authored by the Verifier, that can be executed by native Credential Manager or handler methods.
-3. Let the Verifier be the relying party for that request through a signed request, while allowing an unsigned request bound to the invoking origin and nonce when the invocation origin cannot be known in advance.
+3. Let the Verifier be the relying party for that request through a signed request, while allowing an unsigned request when the invocation origin cannot be known in advance.
 4. Preserve the Agent's ability to execute the request natively, relay it to another Credential Manager or remote service, or hand it off for fully remote generation and then acquire and present the result.
 5. Reserve the top level of the x401 payload, alongside the native request, for x401-specific values that are not yet expressible inside a native Digital Credentials request.
 6. Reuse OpenID4VP over the DC API, DCQL, OAuth, and OpenID4VCI rather than redefining them.
@@ -134,16 +136,16 @@ The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **
 ~ The composed, valid Digital Credentials request the Verifier places in the `digital` member of the payload's `credential_requirements`. It is a `DigitalCredentialRequestOptions` value (`{ "requests": [ ... ] }`) — the value the `digital` member of `navigator.credentials.get()` takes. Each entry is an OpenID4VP request for the DC API, signed (RECOMMENDED) or unsigned.
 
 [[def: Proof Request]]:
-~ The Verifier-authored OpenID4VP request carried inside the [[ref: Digital Credentials Request]]. It identifies the credential requirement as `dcql_query` and carries the OpenID4VP `nonce`. When signed (RECOMMENDED), the Verifier is its relying party and it binds to the Verifier through the request signature, `client_id`, and `expected_origins`; when unsigned, it binds to the invoking origin and the `nonce`. See [Verifier Binding](#verifier-binding).
+~ The Verifier-authored OpenID4VP request carried inside the [[ref: Digital Credentials Request]]. It identifies the credential requirement as `dcql_query` and carries the OpenID4VP `nonce`. When signed (RECOMMENDED), the Verifier is its relying party; see [Verifier Binding](#verifier-binding).
 
 [[def: Credential Result]]:
 ~ The result a Credential Manager returns for a [[ref: Digital Credentials Request]], shaped as `{ "protocol": ..., "data": ... }` as returned by the Digital Credentials API.
 
 [[def: Result Artifact]]:
-~ A retry artifact carrying a [[ref: Credential Result]] — either inline or as a [[ref: Credential Reference]] — together with the x401 metadata the Verifier needs to correlate proof fulfillment, encoded for use in a `PROOF-RESPONSE` request header or OAuth token exchange.
+~ A retry artifact carrying a [[ref: Credential Result]] — inline or by reference — together with the x401 metadata the Verifier needs to correlate proof fulfillment, encoded for use in a `PROOF-RESPONSE` request header or OAuth token exchange.
 
 [[def: Credential Reference]]:
-~ A by-reference form of the [[ref: Result Artifact]] that carries a URL the Verifier dereferences to fetch a [[ref: Credential Result]] instead of carrying it inline, for results that exceed header size limits or are generated at a remote location.
+~ A by-reference form of the [[ref: Result Artifact]] that carries an Agent-supplied URL the Verifier dereferences to fetch a [[ref: Credential Result]] instead of carrying it inline, for results that exceed header size limits or are held at a remote location.
 
 [[def: Verification Token]]:
 ~ A verifier-issued, short-lived access token returned after successful proof verification and used by the [[ref: Agent]] on later protected-route requests so that the Result Artifact does not need to be repeated. A Verification Token can be used as the route's normal `Authorization` token when the deployment supports that model, or carried as an x401 Token Object in `PROOF-RESPONSE` when the route already uses `Authorization` for existing application authentication.
@@ -169,6 +171,7 @@ The Verifier declares a route-scoped proof requirement by returning a `PROOF-REQ
 
 ```http
 HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer
 PROOF-REQUEST: <base64url-x401-payload>
 Cache-Control: no-store
 ```
@@ -191,7 +194,7 @@ After obtaining a credential result, the Agent packages it as a Result Artifact 
   "request_id": "proof-template-financial-customer-v1",
   "credential_result": {
     "protocol": "openid4vp-v1-signed",
-    "data": "<credential-manager-returned-result>"
+    "data": { "vp_token": { "financial_customer": ["<presentation>"] } }
   }
 }
 ```
@@ -220,12 +223,12 @@ In the primary x401 flow, the [[ref: Agent]] is the HTTP caller and is assumed t
 2. The [[ref: Verifier]] determines that proof is required.
 3. The [[ref: Verifier]] returns an HTTP response with:
    - `PROOF-REQUEST: <base64url-x401-payload>`
-4. The [[ref: Agent]] decodes the x401 payload and reads the composed [[ref: Digital Credentials Request]] in the `digital` member of `credential_requirements` and the OAuth token endpoint.
+4. The [[ref: Agent]] decodes the x401 payload and reads the composed [[ref: Digital Credentials Request]] in the `digital` member of `credential_requirements`, along with the OAuth token endpoint when the payload carries one.
 5. The [[ref: Agent]] obtains a [[ref: Credential Result]] for `credential_requirements` without altering it, by one of:
    - invoking the request through a native credential method such as `navigator.credentials.get(payload.credential_requirements)`,
    - relaying the request to a Credential Manager or remote presentation service that can execute it, or
    - handing the request to a remote fulfillment surface and acquiring the generated result.
-6. The chosen Credential Manager, handler, or service returns a credential result bound per the request's mode — to the Verifier as relying party for a signed request, or to the invoking origin and nonce for an unsigned request.
+6. The chosen Credential Manager, handler, or service returns a credential result.
 7. The [[ref: Agent]] retries the same protected route that produced the x401 proof requirement with one of:
    - a [[ref: Result Artifact]] in a `PROOF-RESPONSE` request header, carrying the credential result inline or as a [[ref: Credential Reference]],
    - a [[ref: Verification Token]] carried as an x401 Token Object in a `PROOF-RESPONSE` request header, or
@@ -243,7 +246,7 @@ sequenceDiagram
     Agent->>Verifier: Request protected route
     Verifier-->>Agent: HTTP response + PROOF-REQUEST (composed request)
     Agent->>CM: Invoke / relay verifier-composed Digital Credentials request
-    CM-->>Agent: Credential result (bound to Verifier as RP)
+    CM-->>Agent: Credential result
     Agent->>Verifier: Retry route with PROOF-RESPONSE result or OAuth token
     opt Payment required after proof satisfaction
         Verifier-->>Agent: 402 Payment Required
@@ -256,7 +259,7 @@ sequenceDiagram
 
 ### Optional OAuth Token Exchange
 
-An Agent MAY exchange a Result Artifact for a Verification Token before retrying the protected route. The token endpoint is supplied by the Verifier in the x401 payload.
+An Agent MAY exchange a Result Artifact for a Verification Token before retrying the protected route, when the Verifier has supplied a token endpoint in the x401 payload's OPTIONAL `oauth` member.
 
 ```mermaid
 sequenceDiagram
@@ -266,7 +269,7 @@ sequenceDiagram
     Agent->>Verifier: Request protected route
     Verifier-->>Agent: HTTP response + PROOF-REQUEST (composed request)
     Agent->>CM: Invoke / relay verifier-composed Digital Credentials request
-    CM-->>Agent: Credential result (bound to Verifier as RP)
+    CM-->>Agent: Credential result
     Agent->>Verifier: OAuth token request with Result Artifact
     Verifier-->>Agent: Verification token
     Agent->>Verifier: Retry same route with Authorization token or PROOF-RESPONSE token object
@@ -287,13 +290,14 @@ Host: bank.example.com
 Accept: application/json
 
 HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer
 PROOF-REQUEST: <base64url-x401-payload>
 Cache-Control: no-store
 ```
 
 ### HTTP Semantics
 
-HTTP status or condition | Meaning in a x401-capable deployment | Agent expectation
+HTTP status or condition | Meaning in an x401-capable deployment | Agent expectation
 ------------------------ | ------------------------------------ | ----------------
 Any response with `PROOF-REQUEST` | Proof is required, advertised, or not yet satisfied for the route | Decode the x401 payload from the `PROOF-REQUEST` field value
 Any response with `PROOF-RESULT` containing an x401 Error Object | A presented x401 proof failed or could not be processed | Decode the x401 error object and treat the x401 proof branch as failed
@@ -307,7 +311,7 @@ The x401 proof header fields are the x401 protocol carriers. HTTP status codes d
 
 A server that requires proof for access to a protected resource, route, representation, or operation whose response would be changed as a whole by fulfilling a single set of proof requirements MUST return `PROOF-REQUEST: <base64url-x401-payload>`. The `PROOF-REQUEST` header is the authoritative carrier for an x401 proof requirement that gates the entire response.
 
-The response MAY use any HTTP status code appropriate for the whole response. A Verifier can use a successful status code when the response body is still useful without proof, or a client or server error status when the requested operation cannot proceed until proof is satisfied.
+The response MAY use any HTTP status code appropriate for the whole response. A Verifier can use a successful status code when the response body is still useful without proof, or a client or server error status when the requested operation cannot proceed until proof is satisfied. A Verifier that returns `401 Unauthorized` SHOULD include a `WWW-Authenticate` challenge, as RFC 9110 requires, and SHOULD include the `oauth` member, so the Agent can satisfy a `Bearer` challenge with a Verification Token obtained through the [token exchange leg](#access-token-acquisition).
 
 Example:
 
@@ -325,7 +329,7 @@ This specification does not carry x401 proof requirements in `WWW-Authenticate`.
 
 A server that requires payment MUST use `402 Payment Required` and MUST NOT overload x401 to represent payment as proof.
 
-Payment metadata MAY be declared in a x401 payload for informational purposes when payment may also be required, but payment satisfaction itself remains governed by the payment protocol used with `402`.
+Payment metadata MAY be declared in an x401 payload for informational purposes when payment may also be required, but payment satisfaction itself remains governed by the payment protocol used with `402`.
 
 #### x401 Error for Failed Policy Satisfaction
 
@@ -358,27 +362,27 @@ PROOF-RESULT: <base64url-json>
 
 The defined x401 proof header fields are:
 
-Header field | Direction | Decoded payload
------------- | --------- | ---------------
-`PROOF-REQUEST` | Verifier to Agent | [[ref: x401 Payload]]
-`PROOF-RESPONSE` | Agent to Verifier | [[ref: Result Artifact]] or [[ref: x401 Token Object]]
-`PROOF-RESULT` | Verifier to Agent | x401 response information, including [[ref: x401 Error Object]]
+Header field | Direction | Decoded payload | JSON Schema
+------------ | --------- | --------------- | -----------
+`PROOF-REQUEST` | Verifier to Agent | [[ref: x401 Payload]] | [Appendix C](#appendix-c-x401-request-object-json-schema)
+`PROOF-RESPONSE` | Agent to Verifier | [[ref: Result Artifact]] or [[ref: x401 Token Object]] | [Appendix D](#appendix-d-x401-response-object-json-schema)
+`PROOF-RESULT` | Verifier to Agent | x401 response information, including [[ref: x401 Error Object]] | [Appendix E](#appendix-e-x401-result-object-json-schema)
 
 The encoded value MUST be base64url-encoded UTF-8 JSON using the URL and filename safe alphabet defined by RFC 4648 Section 5 without padding. The decoded value MUST be a single JSON object.
 
 When `PROOF-RESPONSE` carries a Result Artifact, the request is presenting a credential result directly. When it carries an x401 Token Object, the request is presenting a reusable proof-satisfaction token issued after prior verification.
 
-`PROOF-RESULT` is the Verifier-to-Agent response information channel for x401-specific results and diagnostics. This specification defines the x401 Error Object for failed proof or token processing. Deployments MAY define additional response objects for accepted proof state, token metadata, or other x401-specific return information.
+`PROOF-RESULT` is the Verifier-to-Agent response information channel for x401-specific results and diagnostics. This specification defines the x401 Error Object for failed proof or token processing. Deployments MAY define additional response objects for accepted proof state, token metadata, or other x401-specific return information. A deployment-defined `PROOF-RESULT` object MUST NOT carry an `error` member; a recipient MUST treat a `PROOF-RESULT` object that carries an `error` member as an x401 Error Object.
 
 A sender MUST NOT generate more than one field line with the same x401 proof header name in the same HTTP message. A sender MUST NOT combine multiple x401 protocol objects in a single proof header using commas or other list syntax. If a recipient receives multiple field lines for the same proof header, or receives a proof header value containing a comma-separated list of messages, it MUST treat that proof header as invalid.
 
-A response SHOULD NOT contain both `PROOF-REQUEST` and `PROOF-RESULT` unless the response both reports verifier response information and intentionally advertises a fresh proof requirement for a subsequent attempt. A request SHOULD NOT contain more than one `PROOF-RESPONSE` value.
+A response SHOULD NOT contain both `PROOF-REQUEST` and `PROOF-RESULT` unless the response both reports verifier response information and intentionally advertises a fresh proof requirement for a subsequent attempt.
 
 When browser-based JavaScript needs to read `PROOF-REQUEST` or `PROOF-RESULT` from a cross-origin response, the response needs CORS exposure for those fields. When browser-based JavaScript sends `PROOF-RESPONSE` cross-origin, the server needs to allow the `PROOF-RESPONSE` request header through CORS preflight.
 
 ### x401 Payload
 
-A x401 payload is a single JSON object encoded in the `PROOF-REQUEST` header field.
+An x401 payload is a single JSON object encoded in the `PROOF-REQUEST` header field.
 
 The payload SHOULD remain compact. Sensitive route state SHOULD be omitted, stored server-side, or carried only inside verifier-protected nonce state.
 
@@ -396,7 +400,7 @@ The payload SHOULD remain compact. Sensitive route state SHOULD be omitted, stor
 }
 ```
 
-The top level of the x401 payload is itself the envelope: the native, standard credential request is the `credential_requirements` member — a `CredentialRequestOptions` value whose `digital` member carries the Digital Credentials request — and the remaining x401-specific members, which are not yet expressible inside a native credential request, sit alongside it so the Agent and Verifier can polyfill their use.
+The top level of the x401 payload is itself the envelope: the native, standard credential request is the `credential_requirements` member — a `CredentialRequestOptions` value whose `digital` member carries the Digital Credentials request — and the remaining x401-specific members, which are not yet expressible inside a native credential request, are carried next to it so the Agent and Verifier can polyfill their use.
 
 #### Member Definitions
 
@@ -405,13 +409,13 @@ Name | Definition
 `scheme` | REQUIRED. Value MUST be the string `"x401"`.
 `version` | REQUIRED. The x401 payload version.
 `credential_requirements` | REQUIRED. The Verifier-composed credential request, a `CredentialRequestOptions` value. This version of x401 specifies its `digital` member, the composed [[ref: Digital Credentials Request]]. See [Credential Requirements](#credential-requirements).
-`oauth` | REQUIRED. OAuth token exchange metadata for obtaining a reusable Verification Token. See [OAuth Members](#oauth-members).
+`oauth` | OPTIONAL. OAuth token exchange metadata for obtaining a reusable Verification Token when the Verifier supports token exchange for the route. See [OAuth Members](#oauth-members).
 `request_id` | OPTIONAL. A stable verifier-defined identifier for the proof template, as an Agent-visible hint. See [Reusable Requirement Hints](#reusable-requirement-hints).
 `satisfied_requirements` | OPTIONAL. Stable verifier-defined identifiers for the reusable proof requirements this proof would satisfy, as an Agent-visible reuse hint. See [Reusable Requirement Hints](#reusable-requirement-hints).
 `return_uri` | OPTIONAL. An `https` URL added by a relaying intermediary (never by the Verifier) telling a remote handler where to deliver the credential result. See [Relayed Delivery to a Remote Handler](#relayed-delivery-to-a-remote-handler).
 `payment` | OPTIONAL. Describes that payment is additionally required, without replacing `402` semantics.
 
-The credential requirement, the OpenID4VP `nonce`, and the request expiry all live inside the request in `credential_requirements.digital`; x401 does not duplicate them at the payload level. Of the payload-level members, only `credential_requirements` and `oauth` are load-bearing; `request_id` and `satisfied_requirements` are optional hints and optimizations. Issuer constraints and any acquisition pointers live inside the request, in its DCQL `trusted_authorities`, not at the payload level.
+The credential requirement, the OpenID4VP `nonce`, and the request expiry all live inside the request in `credential_requirements.digital`; x401 does not duplicate them at the payload level. Of the payload-level members, only `credential_requirements` is needed for the core flow; `oauth` is needed only for the optional token exchange leg, and `request_id` and `satisfied_requirements` are optional hints and optimizations. Issuer constraints and any acquisition pointers live inside the request, in its DCQL `trusted_authorities`, not at the payload level.
 
 ### Credential Requirements
 
@@ -458,7 +462,7 @@ The `digital` member is a `DigitalCredentialRequestOptions` value — the value 
         "id": "financial_customer",
         "format": "jwt_vc_json",
         "meta": {
-          "type_values": ["FinancialCustomerCredential"]
+          "type_values": [["FinancialCustomerCredential"]]
         },
         "claims": [
           {
@@ -470,7 +474,7 @@ The `digital` member is a `DigitalCredentialRequestOptions` value — the value 
     ]
   },
   "client_metadata": {},
-  "exp": 1746557100
+  "exp": 1778093100
 }
 ```
 
@@ -488,6 +492,10 @@ Name | Definition
 `digital.requests[].data` | REQUIRED. The protocol-specific request data. For `openid4vp-v1-signed`, an object carrying the signed OpenID4VP request (a JWT-Secured Authorization Request); for `openid4vp-v1-unsigned`, the OpenID4VP request parameters directly.
 
 ### OAuth Members
+
+The `oauth` member is OPTIONAL, because the [token exchange leg](#access-token-acquisition) is itself optional. A Verifier that supports exchanging a Result Artifact for a [[ref: Verification Token]] on the route MUST include `oauth`; a Verifier that only accepts Result Artifacts on protected-route retry omits it. Its absence tells the Agent there is no token exchange to attempt for the route.
+
+When `oauth` is present, its members are:
 
 Name | Definition
 ---- | ----------
@@ -560,7 +568,7 @@ Acquisition guidance is advisory and never decides validity. The Verifier enforc
 
 ### Payment Object
 
-When payment may also be required, a x401 payload MAY declare the existence of that additional payment requirement. This is to help avoid situations where the user is not willing or able to pay, but does not find out about the payment requirement until after they have already disclosed their credential(s), resulting in needless sharing of identity information without achieving the outcome the user intended.
+When payment may also be required, an x401 payload MAY declare the existence of that additional payment requirement. This is to help avoid situations where the user is not willing or able to pay, but does not find out about the payment requirement until after they have already disclosed their credential(s), resulting in needless sharing of identity information without achieving the outcome the user intended.
 
 The payment object is informational and orchestration-oriented only. It does not replace `402 Payment Required`.
 
@@ -577,7 +585,7 @@ The presence of a `payment` member does not create a distinct x401 proof flow. T
 ```
 
 ::: warning payment hint warning
-There is good reason to include hints about payment requirements, but because it could result in replication of nearly everything 402-related protocols define, the payment hint has been constrained to a boolean to allow the community to drive how much payment requirement information to include.
+There is good reason to include hints about payment requirements, but because it could result in replication of nearly everything 402-related protocols define, the payment hint has been constrained to a small informational object to allow the community to drive how much payment requirement information to include.
 :::
 
 #### Members
@@ -609,21 +617,21 @@ An Agent obtains a result by one of the following, all of which carry the same V
 
 3. **Remote, out-of-band generation.** When the Agent's environment cannot invoke the request directly — for example, a consumer AI client without a credential handler — the request can be handed to a remote fulfillment surface (such as a verifier-hosted page) that invokes the Digital Credentials API in its own context and generates the result. The Agent then acquires the result and replays the protected route. See [Remote and Out-of-Band Fulfillment](#remote-and-out-of-band-fulfillment).
 
-In every case the result is bound per the request's mode and transport — to the Verifier as relying party for a signed request, or to the invoking origin and the Verifier's `nonce` for an unsigned request (see [Verifier Binding](#verifier-binding)) — not to the Agent.
+The result's binding is described in [Verifier Binding](#verifier-binding); it does not involve the Agent.
 
 ### Composed Request Invariants
 
 The composed request is authored and signed by the Verifier. The Agent treats it as opaque:
 
 1. The Agent MUST NOT modify any entry in `credential_requirements`. The request signature binds its contents, so any modification invalidates it.
-2. When `credential_requirements.digital.requests` contains more than one entry, the Agent MAY narrow them to entries whose `protocol` or credential formats the chosen Credential Manager or handler implements, and MAY pass the entries through unchanged; which entry is ultimately used is determined by the Credential Manager or handler matching the request against available credentials, not chosen up front by the Agent.
+2. When `credential_requirements.digital.requests` contains more than one entry, the Agent MAY narrow them to entries whose `protocol` or credential formats the chosen Credential Manager or handler implements, and MAY pass the entries through unchanged; which entry is used is determined by the Credential Manager or handler matching the request against available credentials, not chosen up front by the Agent.
 3. The Agent MUST arrange to acquire the [[ref: Credential Result]] returned for the request, whether it invokes the request itself, relays it, or acquires a remotely generated result.
 
 A Verifier composing `credential_requirements.digital`:
 
 1. MUST make each entry a valid OpenID4VP request for the Digital Credentials API, using `protocol: "openid4vp-v1-signed"` (RECOMMENDED) or `protocol: "openid4vp-v1-unsigned"`.
-2. SHOULD use a signed request and set its `client_id` and `expected_origins`. A signed request lets the Credential Manager authenticate the Verifier, binds the result's audience to the Verifier's identity, and lets the Verifier pre-authorize the invocation origin; see [Verifier Binding](#verifier-binding).
-3. MAY use an unsigned request when it needs the request fulfilled at an invocation origin it cannot declare in advance — for example, when the Agent invokes the request directly in its own context or relays it to an arbitrary surface. An unsigned request binds the result to the invoking origin and the Verifier's `nonce` rather than to a signed Verifier identity, with the trade-offs described in [Verifier Binding](#verifier-binding).
+2. SHOULD use a signed request and set its `client_id` and `expected_origins`. A signed request lets the Credential Manager authenticate the Verifier and lets the Verifier pre-authorize the invocation origin; see [Verifier Binding](#verifier-binding).
+3. MAY use an unsigned request when it needs the request fulfilled at an invocation origin it cannot declare in advance — for example, when the Agent invokes the request directly in its own context or relays it to an arbitrary surface. An unsigned request carries no Verifier identity, with the trade-offs described in [Verifier Binding](#verifier-binding).
 4. MAY request response encryption (for example, a `dc_api.jwt` response mode with encryption keys in `client_metadata`) or omit it. Response encryption is OPTIONAL in x401.
 
 x401 does not restate the field-level rules for composing, signing, or invoking a Digital Credentials request; those are defined by the W3C Digital Credentials API and by OpenID4VP for the DC API. x401 requires only that `credential_requirements.digital` is a valid `DigitalCredentialRequestOptions` whose entries are valid OpenID4VP requests for the DC API; the Verifier validates whichever binding its chosen request mode provides.
@@ -653,8 +661,8 @@ An intermediary that relays the x401 payload to a remote handler MUST add a `ret
 The intermediary passes `credential_requirements` to the handler unchanged; the handler is not asked to disassemble it, nor is it told which entry to use. It evaluates the request the way the Digital Credentials API would and returns a result for whichever entry it can satisfy. A remote handler that does not invoke the Digital Credentials API:
 
 1. MUST consider the `requests[]` entries whose `protocol` and credential formats it implements, and among those, MUST attempt to satisfy each entry's `dcql_query` — including any `credential_sets` / `claim_sets` alternatives within it — against the credentials available to it, with Holder selection where applicable. Which entry is used is the *outcome* of this matching, not a prior choice; an entry is usable only if a held credential satisfies its query.
-2. For a satisfiable entry, MUST read the OpenID4VP request from its `data` — the claims of the signed request object for `openid4vp-v1-signed`, or the request parameters directly for `openid4vp-v1-unsigned` — and produce a result that satisfies that `dcql_query`, bound to its `nonce`. It honors `client_metadata` for accepted formats and any response-encryption key, and, for a signed request, binds the result's audience to the request's `client_id`.
-3. MUST treat the Digital Credentials API transport members as not applicable to relayed delivery: it does not return through `response_mode: dc_api`/`dc_api.jwt` (it returns to `return_uri` instead) and does not enforce `expected_origins` (there is no invoking Web origin).
+2. For a satisfiable entry, MUST read the OpenID4VP request from its `data` — the claims of the signed request object for `openid4vp-v1-signed`, or the request parameters directly for `openid4vp-v1-unsigned` — and produce a result that satisfies that `dcql_query`, bound to its `nonce`. It honors `client_metadata` for accepted formats and, when `response_mode` is `dc_api.jwt`, encrypts the result to the Verifier's encryption key, as specified by the OpenID4VP specification. For a signed request it binds the result's audience to the request's `client_id`.
+3. MUST treat the Digital Credentials API transport as not applicable to relayed delivery: it returns the result to `return_uri`, and it does not enforce `expected_origins` (there is no invoking Web origin).
 4. MUST NOT weaken or alter the `dcql_query` or `nonce`, and MUST deliver the resulting [[ref: Credential Result]] to `return_uri`. If it can satisfy no entry, it returns no result and SHOULD signal that failure to the intermediary rather than returning a partial or substitute result.
 
 This matching, credential discovery, and Holder selection follow the same OpenID4VP and DCQL rules a Credential Manager applies under the Digital Credentials API; x401 does not redefine them.
@@ -666,10 +674,10 @@ Because relayed delivery does not go through a Web origin, `expected_origins` is
 A Verifier that may have its request fulfilled either natively — invoked through `navigator.credentials.get()` by a Credential Manager enforcing the Digital Credentials API — or by a remote handler that parses the request and generates a result manually MUST compose the request so it is self-contained and verifiable by a party with no prior relationship and no browser context. The governing test is: *could a Credential Manager that has never interacted with this Verifier verify the request and produce a correctly bound result from the request bytes alone?* A request composed only for the native path can silently fail this test even though a DC-API Credential Manager accepts it. To satisfy both paths, a Verifier:
 
 1. SHOULD use a signed request (`openid4vp-v1-signed`). It is the only request mode that carries any Verifier binding across a relay (audience via `client_id`), and it is equally valid natively. An unsigned request is fulfillable by a remote handler but binds only to the `nonce`; see [Verifier Binding](#verifier-binding).
-2. MUST make its identity and request-signing key resolvable from the request alone. The Verifier SHOULD embed its signing certificate chain in the request JWS `x5c` header, or use a `client_id` whose key material is publicly resolvable (for example a `did:` or `https:` scheme), so a handler with no prior relationship can verify the signature and confirm it matches `client_id` offline. A Verifier MUST NOT rely on a `client_id` scheme or key whose resolution depends on the invoking Web origin or on prior DC-API interaction, because neither exists on the relayed path.
-3. MUST carry every input a fulfiller needs inside the request object: the `nonce`, the `dcql_query` (including any `credential_sets` / `claim_sets` alternatives), the accepted formats and any response-encryption key in `client_metadata`, and the `exp`. A remote handler reads these directly from the request `data` — the signed request object's claims for a signed request — not from any API surface, so a value referenced only through the DC-API or a same-origin session is unavailable to it.
-4. SHOULD still set the Digital Credentials API transport members — `response_mode` (`dc_api` / `dc_api.jwt`) and `expected_origins` — for the native path, but MUST NOT make correct processing depend on them. A remote handler treats them as not applicable (it returns to `return_uri` and there is no invoking origin to pre-authorize), so a request whose only Verifier binding is `expected_origins` degrades to `nonce`-only when relayed.
-5. SHOULD, when response confidentiality through the intermediary or `return_uri` host is required, supply a response-encryption key in `client_metadata` rather than relying on the `dc_api.jwt` response mode. The encryption key is honored on both paths, independent of `response_mode`; the transport-bound encryption of `dc_api.jwt` is not used when the result is delivered to `return_uri`.
+2. MUST make its identity and request-signing key resolvable from the request alone. The Verifier SHOULD embed its signing certificate chain in the request JWS `x5c` header (RFC 7515), or use a `client_id` whose key material is publicly resolvable (for example the `decentralized_identifier:` or `openid_federation:` Client Identifier Prefix), so a handler with no prior relationship can verify the signature and confirm it matches `client_id` offline. A Verifier MUST NOT rely on a `client_id` scheme or key whose resolution depends on the invoking Web origin or on prior DC-API interaction, because neither exists on the relayed path.
+3. MUST carry every input a fulfiller needs inside the request object: the `nonce`, the `dcql_query` (including any `credential_sets` / `claim_sets` alternatives), the accepted formats in `client_metadata`, any response-encryption key as specified by the OpenID4VP specification, and the `exp`. A remote handler reads these directly from the request `data` — the signed request object's claims for a signed request — not from any API surface, so a value referenced only through the DC-API or a same-origin session is unavailable to it.
+4. SHOULD still set `expected_origins` for the native path, but MUST NOT make correct processing depend on it. A remote handler has no invoking origin to pre-authorize, so a request whose only Verifier binding is `expected_origins` degrades to `nonce`-only when relayed.
+5. MUST, when response confidentiality through the intermediary or the `return_uri` host is required, set `response_mode` to `dc_api.jwt` and make its encryption key available as specified by the OpenID4VP specification; the Credential Manager or the remote handler then produces the encrypted `response`, and the relaying intermediary forwards it unchanged. Under `dc_api` the result travels in clear text on both paths.
 6. SHOULD size `exp` to accommodate relay latency and Holder interaction, which take longer than a same-device interactive flow, and SHOULD rely on the freshness and uniqueness of the `nonce` for replay protection rather than on a tight `exp`; see [Verifier State and Stateless Operation](#verifier-state-and-stateless-operation).
 7. SHOULD use signature algorithms and credential formats an arbitrary Credential Manager can verify and produce, and SHOULD NOT over-constrain `client_metadata` to formats only a specific native Credential Manager implements.
 
@@ -698,17 +706,17 @@ An inline Result Artifact carries the Digital Credentials API result `{ protocol
   "request_id": "proof-template-financial-customer-v1",
   "credential_result": {
     "protocol": "openid4vp-v1-signed",
-    "data": "<credential-manager-returned-result>"
+    "data": { "vp_token": { "financial_customer": ["<presentation>"] } }
   }
 }
 ```
 
-A by-reference Result Artifact carries a URL the Verifier dereferences to fetch the credential result, for results that exceed header size limits or are generated at a remote location:
+A by-reference Result Artifact carries an Agent-supplied URL the Verifier dereferences to fetch the credential result, for results that exceed header size limits or are held at a remote location:
 
 ```json
 {
   "request_id": "proof-template-financial-customer-v1",
-  "credential_result_uri": "https://bank.example.com/.well-known/x401/results/abc123",
+  "credential_result_uri": "https://agent.example/x401/results/abc123",
   "expires_at": "2026-05-06T18:50:00Z"
 }
 ```
@@ -718,8 +726,8 @@ A by-reference Result Artifact carries a URL the Verifier dereferences to fetch 
 Name | Definition
 ---- | ----------
 `credential_result` | REQUIRED unless `credential_result_uri` is present. The [[ref: Credential Result]] returned by the Credential Manager, as the `{ protocol, data }` object produced by the Digital Credentials API.
-`credential_result_uri` | REQUIRED unless `credential_result` is present. An HTTPS URL the Verifier dereferences with `GET` to fetch the [[ref: Credential Result]]. The Verifier MUST issue a unique `credential_result_uri` value for each result and MUST NOT reuse one across results. See [Result by Reference](#result-by-reference).
-`expires_at` | OPTIONAL. RFC 3339 time after which the `credential_result_uri` is no longer valid.
+`credential_result_uri` | REQUIRED unless `credential_result` is present. An HTTPS URL, supplied by the Agent, that the Verifier dereferences with `GET` to fetch the [[ref: Credential Result]]. The Agent MUST supply a unique `credential_result_uri` value for each result and MUST NOT reuse one across results. See [Result by Reference](#result-by-reference).
+`expires_at` | OPTIONAL. RFC 3339 time after which `credential_result_uri` is no longer served.
 `request_id` | OPTIONAL. The x401 `request_id`, when present.
 `agent_id` | OPTIONAL. An [[ref: Agent Identifier]] for the HTTP caller, when the deployment binds the Agent to the retry. See [Agent Binding Options](#agent-binding-options).
 
@@ -729,14 +737,14 @@ The Verifier MUST NOT treat the `request_id` or `agent_id` values inside the Res
 
 ### Result by Reference
 
-A credential result can be larger than an HTTP header field comfortably carries, and a remotely generated result may not be held by the Agent at all. For these cases the Result Artifact MAY carry a `credential_result_uri` instead of an inline `credential_result`. The Verifier dereferences the URL to obtain the same `{ protocol, data }` credential result it would otherwise have received inline.
+A credential result can be larger than an HTTP header field comfortably carries, and a remotely generated result may not be held by the Agent at all. For these cases the Result Artifact MAY carry a `credential_result_uri` instead of an inline `credential_result`. The Agent supplies the URL; the result is hosted by the Agent, by the relaying intermediary that received it at `return_uri`, or by the remote fulfillment surface that generated it. The Verifier dereferences the URL to obtain the same `{ protocol, data }` credential result it would otherwise have received inline.
 
 When a Result Artifact carries `credential_result_uri`:
 
 1. The `credential_result_uri` MUST be an `https` URL.
-2. The Verifier MUST issue a unique `credential_result_uri` for each result and MUST NOT reuse a URI value across results. Uniqueness per result is what lets the Verifier treat the reference as single-use and bind it to one retry.
-3. The Verifier fetches the credential result with an HTTP `GET` and processes it exactly as if it had been supplied inline as `credential_result`. The fetched result is self-authenticating — it is validated against the issued request's `nonce` and the binding its request mode provides, like any other — so a substituted or tampered result is rejected by normal proof validation without a separate integrity digest.
-4. The reference SHOULD be short-lived and scoped to the route and retry it serves.
+2. The Agent MUST supply a unique `credential_result_uri` for each result and MUST NOT reuse a URI value across results. The host SHOULD serve the result once and SHOULD stop serving it after `expires_at` or once the retry it serves completes. Uniqueness per result is what lets the Verifier treat the reference as single-use and bind it to one retry.
+3. The Verifier fetches the credential result with an HTTP `GET`, without following redirects, and processes it exactly as if it had been supplied inline as `credential_result`. The fetched result is self-authenticating — it is validated against the issued request's `nonce` and the binding its request mode provides, like any other — so a substituted or tampered result is rejected by normal proof validation without a separate integrity digest.
+4. The reference SHOULD be unguessable, short-lived, and scoped to the route and retry it serves.
 
 This same mechanism lets a remote fulfillment surface generate a result, publish it at a `credential_result_uri`, and let the Agent replay the protected route with only the reference. See [Remote and Out-of-Band Fulfillment](#remote-and-out-of-band-fulfillment).
 
@@ -830,7 +838,7 @@ An Agent receiving an HTTP response with a `PROOF-REQUEST` proof requirement:
 
 1. MUST treat the response as a proof requirement.
 2. MUST extract the `PROOF-REQUEST` field value and base64url-decode it as a UTF-8 JSON [[ref: x401 Payload]].
-3. MUST validate the decoded payload structure and process the `proof` object.
+3. MUST validate the decoded payload structure and process its members.
 4. MUST treat `credential_requirements` as the Verifier-composed credential request and MUST NOT modify any of its entries.
 5. MUST obtain a [[ref: Credential Result]] for `credential_requirements` by invoking it through a native credential method, relaying it to a Credential Manager or remote service, or acquiring a remotely generated result.
 6. MAY select among multiple `credential_requirements.digital.requests` entries by protocol or supported credential format when more than one is present.
@@ -853,7 +861,7 @@ A Verifier implementing x401:
 3. MUST use an HTTP status code appropriate for the overall response and MUST NOT rely on the status code alone to convey x401 proof state.
 4. MUST include a `credential_requirements` whose `digital` member's entries are valid OpenID4VP requests for the DC API, using `openid4vp-v1-signed` (RECOMMENDED) or `openid4vp-v1-unsigned`.
 5. SHOULD use signed requests and set their `client_id` and `expected_origins`; when using unsigned requests, MUST account for the weaker binding described in [Verifier Binding](#verifier-binding).
-6. MUST include OAuth token exchange metadata in `oauth`.
+6. MUST include OAuth token exchange metadata in `oauth` when it supports token exchange for the route, and MUST omit `oauth` when it does not.
 7. SHOULD express its accepted issuers as DCQL `trusted_authorities` inside the request, preferring dereferenceable types (`openid_federation`, `etsi_tl`) when it wants Agents to be able to discover acquisition paths.
 8. MUST NOT enumerate verifier-approved issuers inline as an x401-specific payload member.
 9. MUST validate credential results according to the proof validation rules in this specification and the credential format rules it relies upon, dereferencing a [[ref: Credential Reference]] when one is supplied.
@@ -873,17 +881,17 @@ The Verifier MUST:
 
 1. recover the route, method, and policy context for the request it composed, by whatever stateful or stateless means it uses;
 2. verify that the result's proof is cryptographically protected according to the credential and presentation formats in use;
-3. verify the result's binding for the request's mode: for a signed request, that it is bound to the Verifier as relying party through the request signature, `client_id`, and `expected_origins`; for an unsigned request, that it is bound to the invoking origin the Verifier is willing to accept (see [Verifier Binding](#verifier-binding));
+3. verify the result's binding as OpenID4VP specifies for the request's mode and the transport that delivered it (see [Verifier Binding](#verifier-binding));
 4. verify that the result's OpenID4VP `nonce` is the value the Verifier issued for the request, applying its freshness and replay policy;
 5. verify that the credentials and disclosed claims satisfy the `dcql_query` carried in the request;
 6. verify issuer trust, credential status, revocation, expiration, assurance, and any additional route policy;
 7. when the deployment binds the Agent, determine and verify the [[ref: Agent Identifier]] for the HTTP caller and reject the retry if it cannot be bound; see [Agent Binding Options](#agent-binding-options).
 
-With a signed request the returned result is bound to the Verifier as relying party; with an unsigned request it is bound to the invoking origin and the Verifier's `nonce`, which the Verifier SHOULD reinforce as described in [Verifier Binding](#verifier-binding). In either case the result is not, by itself, bound to the Agent: Agent binding is OPTIONAL and, when used, is an additional check layered over this validation.
+For an unsigned request the Verifier SHOULD reinforce the binding as described in [Verifier Binding](#verifier-binding). In either case the result is not, by itself, bound to the Agent: Agent binding is OPTIONAL and, when used, is an additional check layered over this validation.
 
 ## Access Token Acquisition
 
-This optional leg of the protocol defines the optional exchange of a verified Result Artifact for a reusable Verification Token. The Agent submits the Result Artifact to the OAuth token endpoint from the x401 payload using OAuth 2.0 Token Exchange, then retries protected routes with the returned token either as the route's normal authorization credential or as an x401 proof-satisfaction token object in `PROOF-RESPONSE`.
+This optional leg of the protocol defines the exchange of a verified Result Artifact for a reusable Verification Token. It applies only when the x401 payload carries an `oauth` member; a payload without one offers no token exchange for the route. The Agent submits the Result Artifact to the OAuth token endpoint from the x401 payload using OAuth 2.0 Token Exchange, then retries protected routes with the returned token either as the route's normal authorization credential or as an x401 proof-satisfaction token object in `PROOF-RESPONSE`.
 
 ```http
 POST /oauth/token HTTP/1.1
@@ -897,7 +905,7 @@ subject_token=<base64url-result-artifact-json>
 
 ### OAuth Token Exchange
 
-An Agent MAY exchange a Result Artifact for a [[ref: Verification Token]] at the OAuth token endpoint supplied in `oauth.token_endpoint`.
+An Agent MAY exchange a Result Artifact for a [[ref: Verification Token]] at the OAuth token endpoint supplied in `oauth.token_endpoint`. When the payload has no `oauth` member, the Agent retries the protected route with the Result Artifact directly.
 
 The token request uses OAuth 2.0 Token Exchange. The Agent MUST use:
 
@@ -922,7 +930,7 @@ The submitted Result Artifact MAY carry the credential result inline or as a [[r
 
 The token endpoint MUST process the submitted Result Artifact using the same proof validation rules that apply to direct protected-route retry. In particular, it MUST verify that:
 
-1. the result is cryptographically valid and bound per the request's mode — to the Verifier as relying party for a signed request, or to an acceptable invoking origin for an unsigned request;
+1. the result is cryptographically valid and bound as [Proof Validation](#proof-validation) requires;
 2. the credential material satisfies the `dcql_query` carried in the request for the requested resource;
 3. the result's OpenID4VP `nonce` is one the Verifier issued, applying its freshness and replay policy;
 4. when the deployment binds the Agent, the result and retry bind to the required Agent Identifier.
@@ -962,10 +970,10 @@ For Verification Tokens defined by this specification, the token endpoint MUST r
 Name | Definition
 ---- | ----------
 `access_token` | REQUIRED. The opaque or structured [[ref: Verification Token]] value issued to the [[ref: Agent]].
-`issued_token_type` | RECOMMENDED. Token type of the issued token. For Bearer access tokens, use `urn:ietf:params:oauth:token-type:access_token`.
+`issued_token_type` | REQUIRED. Token type of the issued token. For Bearer access tokens, use `urn:ietf:params:oauth:token-type:access_token`.
 `token_type` | REQUIRED. The HTTP authorization scheme the Agent uses with the token. The value defined by this specification is `Bearer`.
 `expires_in` | RECOMMENDED. Lifetime of the token in seconds from the time the response is generated.
-`scope` | OPTIONAL. OAuth scope string representing access authorized by the token.
+`scope` | OPTIONAL when identical to the scope the Agent requested, REQUIRED otherwise. OAuth scope string representing access authorized by the token.
 `x401` | RECOMMENDED. Object containing x401-specific token metadata that helps the Agent and Verifier understand what proof requirements were satisfied.
 
 #### Verification Token Retry Placement
@@ -1041,6 +1049,7 @@ Host: bank.example.com
 
 ```http
 HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer
 PROOF-REQUEST: <base64url-x401-payload>
 Cache-Control: no-store
 ```
@@ -1088,7 +1097,7 @@ The signed OpenID4VP request inside `credential_requirements.digital.requests[0]
         "id": "financial_customer",
         "format": "jwt_vc_json",
         "meta": {
-          "type_values": ["FinancialCustomerCredential"]
+          "type_values": [["FinancialCustomerCredential"]]
         },
         "claims": [
           {
@@ -1099,7 +1108,7 @@ The signed OpenID4VP request inside `credential_requirements.digital.requests[0]
       }
     ]
   },
-  "exp": 1746557100
+  "exp": 1778093100
 }
 ```
 
@@ -1109,7 +1118,7 @@ The Agent invokes the Verifier-composed request directly through the Digital Cre
 
 ```js
 const result = await navigator.credentials.get(payload.credential_requirements);
-// result => { protocol: "openid4vp-v1-signed", data: { /* credential result bound to the Verifier */ } }
+// result => { protocol: "openid4vp-v1-signed", data: { /* credential result */ } }
 ```
 
 #### Successful Retry With Result Artifact
@@ -1127,7 +1136,7 @@ The decoded Result Artifact carries the credential result inline:
   "request_id": "proof-template-financial-customer-v1",
   "credential_result": {
     "protocol": "openid4vp-v1-signed",
-    "data": "<credential-manager-returned-result>"
+    "data": { "vp_token": { "financial_customer": ["<presentation>"] } }
   }
 }
 ```
@@ -1139,7 +1148,7 @@ When the credential result is too large for a header field, or was generated at 
 ```json
 {
   "request_id": "proof-template-financial-customer-v1",
-  "credential_result_uri": "https://bank.example.com/.well-known/x401/results/abc123",
+  "credential_result_uri": "https://agent.example/x401/results/abc123",
   "expires_at": "2026-05-06T18:50:00Z"
 }
 ```
@@ -1148,6 +1157,7 @@ When the credential result is too large for a header field, or was generated at 
 
 ```http
 HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer
 PROOF-RESULT: <base64url-x401-error-object>
 Cache-Control: no-store
 ```
@@ -1210,7 +1220,7 @@ PROOF-RESPONSE: <base64url-x401-token-object>
 
 ## Composable Agent and Entity Identification
 
-A returned result is already bound to the Verifier (for a signed request) or to the invoking origin and the Verifier's nonce (for an unsigned request); see [Verifier Binding](#verifier-binding). x401 does not, by default, require the result to be bound to the Agent, and it does not define a single global agent identity system. Deployments MAY layer additional mechanisms over x401 to authenticate the calling agent, bind an entity identity to the HTTP request, sender-constrain a Verification Token, or carry delegation evidence from a user, organization, workload, or upstream agent.
+A returned result is bound as described in [Verifier Binding](#verifier-binding). x401 does not, by default, require the result to be bound to the Agent, and it does not define a single global agent identity system. Deployments MAY layer additional mechanisms over x401 to authenticate the calling agent, bind an entity identity to the HTTP request, sender-constrain a Verification Token, or carry delegation evidence from a user, organization, workload, or upstream agent.
 
 These mechanisms compose cleanly with x401 when they:
 
@@ -1228,7 +1238,7 @@ When an Agent relays the request to a separate Credential Manager, browser, devi
 
 ### Web Bot Auth and HTTP Message Signatures
 
-Web Bot Auth is a natural option for adding request-bound identification to x401. A calling Agent can sign the initial protected-route request, the retry request carrying a Result Artifact or Verification Token, and the OAuth token exchange request using HTTP Message Signatures. The Agent can also use the `Signature-Agent` header to point the Verifier to an HTTP Message Signatures key directory.
+Web Bot Auth is one option for adding request-bound identification to x401. A calling Agent can sign the initial protected-route request, the retry request carrying a Result Artifact or Verification Token, and the OAuth token exchange request using HTTP Message Signatures. The Agent can also use the `Signature-Agent` header to point the Verifier to an HTTP Message Signatures key directory.
 
 When layered over x401, a Web Bot Auth signature SHOULD cover the method and target, the authority or host, the `Signature-Agent` header when present, the `PROOF-RESPONSE` header when retrying with direct proof or proof-token material, the `Authorization` header when retrying with application or upgraded token material, and `Content-Digest` when the request has a body. The signature SHOULD include short-lived freshness metadata such as `created`, `expires`, and a replay-resistant `nonce`.
 
@@ -1264,7 +1274,7 @@ Delegation evidence composes best when it is scoped, time-limited, replay-resist
 The mechanism in this section is an early experiment in adapting x401 to consumer AI clients and other body-only consumers of HTTP responses. The core x401 protocol — as defined in the preceding sections — is the standard, straightforward way to convey proof requirements: a Verifier returns a `PROOF-REQUEST` header, and the Agent reads, decodes, and acts on it. The pattern described below is offered as a compatibility supplement for content-bearing responses where header-driven discovery is not viable, and the community is invited to contribute proposals, examples, and reference implementations that improve how x401 reaches these clients.
 :::
 
-x401 is fundamentally an HTTP header protocol. A conforming Verifier signals proof requirements through `PROOF-REQUEST`, and a conforming Agent processes that header. There is, however, a meaningful class of consumers that today cannot reliably access HTTP response headers on a successful (`2xx`) response with a body. A Verifier that wants its gating requirements to reach those consumers — most notably consumer-facing AI assistants — MAY emit a body-embedded form of the same x401 payload in addition to whatever it carries in `PROOF-REQUEST`.
+x401 is an HTTP header protocol. A conforming Verifier signals proof requirements through `PROOF-REQUEST`, and a conforming Agent processes that header. Some consumers, however, cannot reliably access HTTP response headers on a successful (`2xx`) response with a body. A Verifier that wants its gating requirements to reach those consumers — consumer-facing AI assistants in particular — MAY emit a body-embedded form of the same x401 payload in addition to whatever it carries in `PROOF-REQUEST`.
 
 ### Motivation
 
@@ -1278,16 +1288,16 @@ A Verifier that wants its gating requirements to be discoverable by these consum
 
 ### Embedded Proof Requirements in HTML Content
 
-On a non-`401` HTML response, the Verifier MAY emit each advertised x401 proof requirement as a single HTML `<data>` element placed in the document body at, near, or wrapping the content to which the requirement applies. The element:
+On an HTML response, whatever its status code, the Verifier MAY emit each advertised x401 proof requirement as a single HTML `<data>` element placed in the document body at, near, or wrapping the content to which the requirement applies. The element:
 
 1. MUST use the tag name `data`.
 2. MUST set the `value` attribute to the MIME-type expression `application/json;x401=proof-required`. The `x401` parameter identifies the embedded carrier and signals the role of the element's text content.
 3. MUST set the `hidden` attribute so the element is not visually rendered.
-4. MUST contain a single JSON object as its text content. The JSON object MUST be a valid x401 payload as defined in [x401 Payload](#x401-payload), and MUST include a `$schema` member whose value is the JSON Schema URL for the x401 request object, `https://x401.id/spec/schemas/request.json`. The `$schema` member is an informational marker that allows AI scrapers, content processors, and validators that retain only the JSON object to recognize it as an x401 proof requirement without prior knowledge of the surrounding HTML carrier.
+4. MUST contain a single JSON object as its text content. The JSON object MUST be a valid x401 payload as defined in [x401 Payload](#x401-payload), and MUST include a `$schema` member whose value is the JSON Schema URL for the x401 request object, `https://x401.proof.com/spec/0.2.0/schemas/request.json`. The `$schema` member is an informational marker that allows AI scrapers, content processors, and validators that retain only the JSON object to recognize it as an x401 proof requirement without prior knowledge of the surrounding HTML carrier.
 
 ```html
 <data value="application/json;x401=proof-required" hidden>{
-  "$schema": "https://x401.id/spec/schemas/request.json",
+  "$schema": "https://x401.proof.com/spec/0.2.0/schemas/request.json",
   "scheme": "x401",
   "version": "0.2.0",
   "credential_requirements": {
@@ -1308,7 +1318,7 @@ On a non-`401` HTML response, the Verifier MAY emit each advertised x401 proof r
 }</data>
 ```
 
-Unlike the `PROOF-REQUEST` header value, the embedded form is the unencoded JSON object. The `<data>` element is already a text container, and the `$schema` member is intended to be directly readable by content processors that retain the object.
+Unlike the `PROOF-REQUEST` header value, the embedded form is the unencoded JSON object. The JSON text MUST NOT contain the characters `<` or `&`; a serializer writes them as the JSON escapes `\u003c` and `\u0026`, so the text is identical before and after HTML parsing and every consumer passes it to a JSON parser unchanged. The `<data>` element is already a text container, and the `$schema` member is intended to be directly readable by content processors that retain the object.
 
 ### Placement and Scope
 
@@ -1338,7 +1348,7 @@ A consumer AI client may be unable to call `navigator.credentials.get()` itself.
 1. The Agent receives the x401 proof requirement and cannot invoke `credential_requirements` directly.
 2. The Agent surfaces a fulfillment URL — for example, a verifier-hosted page — to the user. Hosting the page on a verifier-controlled origin lets the page's origin match the `expected_origins` of a signed request; an unsigned request avoids the `expected_origins` constraint at the cost described in [Verifier Binding](#verifier-binding).
 3. The page invokes `navigator.credentials.get(credentialRequirements)` in its own browser context, on a real user activation, and obtains the credential result.
-4. The page makes the result available for the route retry — for example, by posting it to the Verifier, which holds it at a `credential_result_uri`, or by returning a short-lived reference.
+4. The page makes the result available for the route retry — for example, by returning it to the Agent, or by publishing it at a short-lived URL the Agent then supplies as `credential_result_uri`.
 5. The Agent resumes: it acquires the result or its reference and retries the protected route with a Result Artifact carrying the inline result or a [[ref: Credential Reference]].
 
 How the Agent learns that fulfillment is complete and acquires the result or reference — polling a status endpoint, a user-pasted completion code, or a continuation URL — is a deployment choice. None of these resume mechanisms change the wire format defined by this specification; they all converge on the same protected-route retry. Because the result is bound to the Verifier, the surface that invokes the request does not need to be the Agent, and the Agent does not need to read the result it relays.
@@ -1351,13 +1361,13 @@ The freshness and replay properties of a result derive from the OpenID4VP `nonce
 
 ### Verifier Binding
 
-x401 binds a result to the Verifier in one of two ways, depending on the request mode the Verifier chose.
+x401 delegates result binding to OpenID4VP. What a Verifier gets depends on the request mode it chose and on the transport that delivered the request.
 
-**Signed requests (`openid4vp-v1-signed`, RECOMMENDED).** The request signature and `client_id` let the Credential Manager authenticate the Verifier and bind the result's audience to the Verifier's identity, and `expected_origins` lets the Verifier pre-authorize the origin(s) from which the request may be invoked. This resists relay and phishing: a Credential Manager will not produce a result for the Verifier's request unless it is invoked from an origin the Verifier authorized, so an attacker cannot harvest a result for the Verifier from an arbitrary origin. The cost is that the Verifier must know the invocation origin in advance — which is why, when the Agent's own origin is not known, the request is invoked from a verifier-controlled fulfillment origin (see [Remote and Out-of-Band Fulfillment](#remote-and-out-of-band-fulfillment)).
+**Signed requests (`openid4vp-v1-signed`, RECOMMENDED).** The request signature and `client_id` let the Credential Manager authenticate the Verifier, and `expected_origins` lets the Verifier pre-authorize the origin(s) from which the request may be invoked. This resists relay and phishing: a Credential Manager will not produce a result for the Verifier's request unless it is invoked from an origin the Verifier authorized, so an attacker cannot harvest a result for the Verifier from an arbitrary origin. The cost is that the Verifier must know the invocation origin in advance — which is why, when the Agent's own origin is not known, the request is invoked from a verifier-controlled fulfillment origin (see [Remote and Out-of-Band Fulfillment](#remote-and-out-of-band-fulfillment)).
 
-**Unsigned requests (`openid4vp-v1-unsigned`).** There is no signature and no `client_id`; the Credential Manager uses the invoking origin as the relying-party identity and binds the result to that origin and the Verifier's `nonce`. This lets the request be fulfilled at an origin the Verifier did not declare — the case signed requests cannot serve — at a real cost: the Credential Manager cannot authenticate the Verifier, and the Verifier cannot pre-authorize the invocation origin. A malicious page or relay that obtains the request can invoke it from its own origin in front of a different holder and relay the result back, so a Verifier that accepts an unsigned result on the strength of the `nonce` alone is exposed to credential harvesting and relay. A Verifier that uses unsigned requests therefore relies on the freshness and uniqueness of its `nonce` for replay protection and SHOULD compensate for the missing origin pre-authorization — for example by binding the proof to an authenticated Agent (see [Agent Binding Options](#agent-binding-options)), by constraining the observed invocation origin, or by trusting the delivery channel.
+**Unsigned requests (`openid4vp-v1-unsigned`).** There is no signature and no `client_id`. This lets the request be fulfilled at an origin the Verifier did not declare — the case signed requests cannot serve — at a real cost: the Credential Manager cannot authenticate the Verifier, and the Verifier cannot pre-authorize the invocation origin. A malicious page or relay that obtains the request can invoke it from its own origin in front of a different holder and relay the result back, so a Verifier that accepts an unsigned result on the strength of the `nonce` alone is exposed to credential harvesting and relay. A Verifier that uses unsigned requests therefore relies on the freshness and uniqueness of its `nonce` for replay protection and SHOULD compensate for the missing origin pre-authorization — for example by binding the proof to an authenticated Agent (see [Agent Binding Options](#agent-binding-options)), by constraining the observed invocation origin, or by trusting the delivery channel.
 
-**Relayed delivery.** When the request is fulfilled by a remote handler that does not invoke the Digital Credentials API (see [Relayed Delivery to a Remote Handler](#relayed-delivery-to-a-remote-handler)), there is no invoking Web origin, so `expected_origins` is not enforced regardless of request mode. A *signed* request still binds the result's audience to the Verifier through its `client_id`, so relayed delivery of a signed request preserves Verifier audience binding and loses only origin pre-authorization — strictly stronger than unsigned. A *unsigned* request relayed this way has no `client_id` and falls back to `nonce`-only binding. Either way the Verifier SHOULD compensate for the absent origin pre-authorization as it would for an unsigned request.
+**Relayed delivery.** When the request is fulfilled by a remote handler that does not invoke the Digital Credentials API (see [Relayed Delivery to a Remote Handler](#relayed-delivery-to-a-remote-handler)), there is no invoking Web origin, so `expected_origins` is not enforced regardless of request mode. A *signed* request still binds the result's audience to the Verifier through its `client_id`, so relayed delivery of a signed request preserves Verifier audience binding and loses only origin pre-authorization — strictly stronger than unsigned. An *unsigned* request relayed this way has no `client_id` and falls back to `nonce`-only binding. Either way the Verifier SHOULD compensate for the absent origin pre-authorization as it would for an unsigned request.
 
 In all modes the Verifier MUST validate the binding its request mode and transport provide and MUST reject a result it cannot bind to the request it issued. The `nonce` provides freshness and correlation throughout; it does not, by itself, authenticate the Verifier or constrain the invocation origin.
 
@@ -1367,7 +1377,7 @@ Agent binding is OPTIONAL. The result is bound to the Verifier, not to the Agent
 
 ### Result by Reference
 
-A `credential_result_uri` is a capability-style reference: possession of the URL is enough to retrieve the result. The Verifier MUST issue a unique URI per result, and SHOULD make it `https`, unguessable, short-lived, single-use, and scoped to the route and retry it serves; the URL SHOULD be treated as sensitive because it can leak through logs, history, and intermediaries. Because the Verifier issues these references, it SHOULD dereference only URIs it recognizes as its own, which also guards against being pointed at arbitrary locations; it SHOULD bound the response size and time of the fetch. A reference that is reused, expired, or unrecognized MUST be rejected. Integrity and authenticity of the fetched bytes do not depend on a separate digest: the result is validated against the issued request's `nonce` and the binding its request mode provides, so a substituted or tampered result fails normal proof validation.
+A `credential_result_uri` is a capability-style reference: possession of the URL is enough to retrieve the result. The Agent MUST supply a unique URI per result, and the host SHOULD make it `https`, unguessable, short-lived, single-use, and scoped to the route and retry it serves; the URL SHOULD be treated as sensitive because it can leak through logs, history, and intermediaries. Because the Agent chooses the URL, the Verifier is fetching an Agent-chosen location: it MUST fetch only `https` URLs, SHOULD NOT follow redirects, SHOULD refuse hosts that resolve to loopback, private, or link-local addresses, and SHOULD bound the response size and time of the fetch. A reference that is reused, expired, or unreachable MUST be rejected. Integrity and authenticity of the fetched bytes do not depend on a separate digest or on the host: the result is validated against the issued request's `nonce` and the binding its request mode provides, so a substituted or tampered result fails normal proof validation.
 
 ### Issuer Trust
 
@@ -1418,7 +1428,7 @@ A conforming x401 Verifier:
 - returns a valid base64url-encoded x401 payload in `PROOF-REQUEST`
 - includes a `credential_requirements` whose `digital` member carries a composed Digital Credentials request whose every entry is a valid OpenID4VP request for the DC API, using `openid4vp-v1-signed` (RECOMMENDED) or `openid4vp-v1-unsigned`
 - for signed requests, sets the `client_id` and `expected_origins` that make the Verifier the relying party; for unsigned requests, accounts for the weaker binding per [Verifier Binding](#verifier-binding)
-- includes an OAuth token endpoint for Result Artifact token exchange
+- includes an OAuth token endpoint in `oauth` when it offers Result Artifact token exchange, and omits `oauth` when it does not
 - validates credential results for the binding the request mode provides, credential query satisfaction, nonce freshness, issuer trust, status, revocation, and route policy
 - accepts Result Artifacts in `PROOF-RESPONSE: <base64url-result-artifact-json>` in both inline and by-reference forms, dereferencing a Credential Reference when supplied
 - accepts Verification Tokens as x401 Token Objects in `PROOF-RESPONSE: <base64url-x401-token-object>` when x401 proof satisfaction is separate from existing application authorization
@@ -1442,7 +1452,7 @@ A conforming x401 Agent:
 
 ## Open Questions & Future Additions
 
-The items below are questions intentionally left open at the time of the initial release of this specification. The community is invited to contribute concrete proposals, start discussions, provide examples, create interop profiles, add test vectors, and submit reference implementations so future versions of x401 can turn the right patterns into a robust protocol that accounts for all necessary concerns.
+The items below are questions intentionally left open at the time of the initial release of this specification. The community is invited to contribute concrete proposals, start discussions, provide examples, create interop profiles, add test vectors, and submit reference implementations so that future versions of x401 can specify these areas.
 
 ### Additional Credential Request Types
 
@@ -1479,7 +1489,8 @@ Future work should define when Agent binding is mandatory, how a Verifier advert
 - [RFC 6749: The OAuth 2.0 Authorization Framework](https://datatracker.ietf.org/doc/html/rfc6749)
 - [RFC 6750: The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://datatracker.ietf.org/doc/html/rfc6750)
 - [RFC 7519: JSON Web Token](https://datatracker.ietf.org/doc/html/rfc7519)
-- [RFC 8414: OAuth 2.0 Authorization Server Metadata](https://datatracker.ietf.org/doc/html/rfc8414)
+- [RFC 3339: Date and Time on the Internet: Timestamps](https://datatracker.ietf.org/doc/html/rfc3339)
+- [RFC 7515: JSON Web Signature (JWS)](https://datatracker.ietf.org/doc/html/rfc7515)
 - [RFC 8693: OAuth 2.0 Token Exchange](https://datatracker.ietf.org/doc/html/rfc8693)
 - [RFC 9101: OAuth 2.0 JWT-Secured Authorization Request (JAR)](https://datatracker.ietf.org/doc/html/rfc9101)
 - [OpenID for Verifiable Presentations 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0-final.html), including its profile for use over the W3C Digital Credentials API
@@ -1540,7 +1551,7 @@ x401 is best understood as:
 
 - an HTTP route proof requirement protocol
 - carrying a composed, Verifier-authored Digital Credentials request at `credential_requirements.digital` rather than a decomposed set of values for the Agent to assemble
-- making the Verifier the relying party through a signed request (RECOMMENDED), bound via the request signature, `client_id`, and `expected_origins`, or allowing an unsigned request bound to the invoking origin and nonce when the invocation origin cannot be declared in advance
+- making the Verifier the relying party through a signed request (RECOMMENDED), or allowing an unsigned request when the invocation origin cannot be declared in advance
 - letting the Agent execute the request natively, relay it to a Credential Manager or remote service, or acquire a remotely generated result and replay the route
 - reserving the top level of the payload, alongside the native request, for x401-specific values not yet expressible inside a native Digital Credentials request
 - carrying the credential result inline or by reference on retry
@@ -1553,21 +1564,21 @@ x401 is best understood as:
 
 ## Appendix C: x401 Request Object JSON Schema
 
-The JSON Schema below describes the x401 proof requirement payload. The same schema applies whether the payload is carried as a base64url-encoded value in the `PROOF-REQUEST` header or embedded in HTML inside a `<data value="application/json;x401=proof-required" hidden>` element. The schema is published at the URL referenced by the `$schema` member of an embedded `<data>` element: `https://x401.id/spec/schemas/request.json`.
+The JSON Schema below describes the x401 proof requirement payload. The same schema applies whether the payload is carried as a base64url-encoded value in the `PROOF-REQUEST` header or embedded in HTML inside a `<data value="application/json;x401=proof-required" hidden>` element. The schema is published at the URL referenced by the `$schema` member of an embedded `<data>` element: `https://x401.proof.com/spec/0.2.0/schemas/request.json`.
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://x401.id/spec/schemas/request.json",
+  "$id": "https://x401.proof.com/spec/0.2.0/schemas/request.json",
   "title": "x401 Proof Requirement Payload",
   "description": "Schema for an x401 proof requirement payload as defined by the x401 specification.",
   "type": "object",
-  "required": ["scheme", "version", "credential_requirements", "oauth"],
+  "required": ["scheme", "version", "credential_requirements"],
   "properties": {
     "$schema": {
       "type": "string",
       "format": "uri",
-      "description": "Optional informational marker. When the payload is embedded in HTML as a <data> element, this SHOULD be set to https://x401.id/spec/schemas/request.json so that content processors can recognize the object as an x401 proof requirement."
+      "description": "Informational marker, optional in the PROOF-REQUEST header form. When the payload is embedded in HTML as a <data> element, this MUST be set to https://x401.proof.com/spec/0.2.0/schemas/request.json so that content processors can recognize the object as an x401 proof requirement."
     },
     "scheme": {
       "type": "string",
@@ -1595,6 +1606,8 @@ The JSON Schema below describes the x401 proof requirement payload. The same sch
               "items": {
                 "type": "object",
                 "required": ["protocol", "data"],
+                "if": { "properties": { "protocol": { "const": "openid4vp-v1-signed" } } },
+                "then": { "properties": { "data": { "type": "object", "required": ["request"], "properties": { "request": true } } } },
                 "properties": {
                   "protocol": {
                     "type": "string",
@@ -1621,6 +1634,7 @@ The JSON Schema below describes the x401 proof requirement payload. The same sch
     "oauth": {
       "type": "object",
       "required": ["token_endpoint"],
+      "description": "Optional OAuth token exchange metadata. Present only when the Verifier supports exchanging a Result Artifact for a Verification Token on the route; its absence means no token exchange is offered.",
       "properties": {
         "token_endpoint": {
           "type": "string",
@@ -1651,6 +1665,7 @@ The JSON Schema below describes the x401 proof requirement payload. The same sch
     "return_uri": {
       "type": "string",
       "format": "uri",
+      "pattern": "^https://",
       "description": "Optional. Added by a relaying intermediary (never by the Verifier) to tell a remote handler where to POST the credential result. See Relayed Delivery to a Remote Handler."
     },
     "payment": {
@@ -1674,5 +1689,149 @@ The JSON Schema below describes the x401 proof requirement payload. The same sch
     }
   },
   "additionalProperties": false
+}
+```
+
+## Appendix D: x401 Response Object JSON Schema
+
+The JSON Schema below describes the JSON object that a `PROOF-RESPONSE` header field carries before base64url encoding: a [Result Artifact](#result-artifact) or an [x401 Token Object](#x401-token-object). The schema is published at `https://x401.proof.com/spec/0.2.0/schemas/response.json`.
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://x401.proof.com/spec/0.2.0/schemas/response.json",
+  "title": "x401 Proof Response Value",
+  "description": "Schema for the JSON object that a PROOF-RESPONSE header field carries, base64url-encoded: a Result Artifact or an x401 Token Object.",
+  "oneOf": [
+    { "$ref": "#/$defs/resultArtifact" },
+    { "$ref": "#/$defs/tokenObject" }
+  ],
+  "$defs": {
+    "credentialResult": {
+      "type": "object",
+      "required": ["protocol", "data"],
+      "description": "The Credential Result, as the { protocol, data } object that the Digital Credentials API produces.",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": ["openid4vp-v1-signed", "openid4vp-v1-unsigned"],
+          "description": "The DC API protocol identifier of the request entry that the result answers."
+        },
+        "data": {
+          "type": "object",
+          "description": "Protocol-specific result data, such as { \"vp_token\": { ... } } or, for an encrypted response, { \"response\": \"<JWE>\" }."
+        }
+      }
+    },
+    "resultArtifact": {
+      "type": "object",
+      "description": "A Result Artifact. It carries the Credential Result inline in credential_result or by reference in credential_result_uri.",
+      "oneOf": [
+        { "required": ["credential_result"], "properties": { "credential_result": true } },
+        { "required": ["credential_result_uri"], "properties": { "credential_result_uri": true } }
+      ],
+      "properties": {
+        "credential_result": { "$ref": "#/$defs/credentialResult" },
+        "credential_result_uri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "An HTTPS URL, supplied by the Agent, that the Verifier dereferences with GET to fetch the Credential Result."
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 time after which credential_result_uri is no longer served."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "The x401 request_id, when present."
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "An Agent Identifier for the HTTP caller, when the deployment binds the Agent to the retry."
+        }
+      },
+      "additionalProperties": false
+    },
+    "tokenObject": {
+      "type": "object",
+      "required": ["scheme", "version", "token_type", "access_token"],
+      "description": "An x401 Token Object, which carries a Verification Token.",
+      "properties": {
+        "scheme": {
+          "type": "string",
+          "const": "x401",
+          "description": "MUST be the string \"x401\"."
+        },
+        "version": {
+          "type": "string",
+          "description": "The x401 token object version."
+        },
+        "token_type": {
+          "type": "string",
+          "description": "The token type of the Verification Token. For Verification Tokens defined by this specification, the value is \"Bearer\"."
+        },
+        "access_token": {
+          "type": "string",
+          "description": "The Verification Token issued to the Agent."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+## Appendix E: x401 Result Object JSON Schema
+
+The JSON Schema below describes the JSON object that a `PROOF-RESULT` header field carries before base64url encoding. An object with an `error` member is an [x401 Error Object](#x401-error-object). A deployment-defined object is any object without an `error` member. The schema is published at `https://x401.proof.com/spec/0.2.0/schemas/result.json`.
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://x401.proof.com/spec/0.2.0/schemas/result.json",
+  "title": "x401 Proof Result Value",
+  "description": "Schema for the JSON object that a PROOF-RESULT header field carries, base64url-encoded. An object with an error member is the x401 Error Object. A deployment-defined object MUST NOT carry an error member.",
+  "type": "object",
+  "if": { "required": ["error"], "properties": { "error": true } },
+  "then": { "$ref": "#/$defs/errorObject" },
+  "$defs": {
+    "errorObject": {
+      "type": "object",
+      "required": ["scheme", "version", "error"],
+      "description": "An x401 Error Object, which reports that a submitted x401 credential result failed or could not be processed.",
+      "properties": {
+        "scheme": {
+          "type": "string",
+          "const": "x401",
+          "description": "MUST be the string \"x401\"."
+        },
+        "version": {
+          "type": "string",
+          "description": "The x401 error object version."
+        },
+        "error": {
+          "type": "string",
+          "description": "A verifier-defined error code. The value SHOULD be a short ASCII token suitable for logs and programmatic handling."
+        },
+        "error_description": {
+          "type": "string",
+          "description": "Human-readable diagnostic text."
+        },
+        "error_uri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "HTTPS URL identifying documentation for the error."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "The x401 request_id, when the error can be correlated to a proof template."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
 }
 ```
