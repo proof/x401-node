@@ -223,7 +223,7 @@ export function assertErrorUri(errorUri: unknown): void {
 
 /**
  * Parses a PROOF-RESULT value. An object with an `error` member is the x401
- * Error Object; any other object is deployment-defined.
+ * Error Object; any other object is a custom object that the Verifier defines.
  */
 export function parseX401ProofResult(value: unknown): X401ProofResult {
   if (!isObject(value)) {
@@ -232,5 +232,5 @@ export function parseX401ProofResult(value: unknown): X401ProofResult {
   if (value.error !== undefined) {
     return { kind: "error", error: parseX401ErrorObject(value) };
   }
-  return { kind: "deployment", result: value };
+  return { kind: "custom", result: value };
 }

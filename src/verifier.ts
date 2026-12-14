@@ -20,7 +20,7 @@ import type {
   OAuthMetadata,
   PaymentObject,
   ResultArtifact,
-  X401DeploymentResult,
+  X401CustomResult,
   X401ErrorObject,
   X401Payload,
   X401TokenObject,
@@ -149,13 +149,13 @@ export function encodeErrorObject(error: X401ErrorObject): string {
 }
 
 /**
- * Encodes a deployment-defined object for the PROOF-RESULT header. It must not
+ * Encodes a custom object, defined by the Verifier, for the PROOF-RESULT header. It must not
  * carry an `error` member: use `buildErrorObject` to report a failure.
  */
-export function encodeDeploymentResult(result: X401DeploymentResult): string {
+export function encodeCustomResult(result: X401CustomResult): string {
   if (result.error !== undefined) {
     throw new X401ValidationError(
-      "a deployment-defined PROOF-RESULT object must not carry an error member.",
+      "a custom PROOF-RESULT object must not carry an error member.",
     );
   }
   return encodeJson(result);

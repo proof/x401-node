@@ -112,15 +112,15 @@ export interface X401TokenObject {
 }
 
 /**
- * A deployment-defined object carried in the PROOF-RESULT header. It never
+ * A custom object, defined by the Verifier, carried in the PROOF-RESULT header. It never
  * carries an `error` member: an object with one is an x401 Error Object.
  */
-export type X401DeploymentResult = JsonObject & { error?: never };
+export type X401CustomResult = JsonObject & { error?: never };
 
 /** The decoded PROOF-RESULT header value. */
 export type X401ProofResult =
   | { kind: "error"; error: X401ErrorObject }
-  | { kind: "deployment"; result: X401DeploymentResult };
+  | { kind: "custom"; result: X401CustomResult };
 
 /** The x401 Error Object carried in the PROOF-RESULT header. */
 export interface X401ErrorObject {

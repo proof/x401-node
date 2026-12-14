@@ -70,7 +70,7 @@ export function decodeErrorObject(headerValue: string): X401ErrorObject {
 
 /**
  * Decodes a PROOF-RESULT header. A value with an `error` member is the x401
- * Error Object; any other value is a deployment-defined object.
+ * Error Object; any other value is a custom object that the Verifier defines.
  */
 export function decodeProofResult(headerValue: string): X401ProofResult {
   return parseX401ProofResult(decodeProofHeader(headerValue));

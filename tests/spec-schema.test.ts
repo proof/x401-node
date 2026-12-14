@@ -226,7 +226,7 @@ test("the spec error object fixture and built error objects validate against App
   assert.ok(validateResult(built), ajv.errorsText(validateResult.errors));
 });
 
-test("Appendix E accepts a deployment-defined object and rejects a bare error member", () => {
+test("Appendix E accepts a custom object and rejects a bare error member", () => {
   assert.equal(validateResult({ accepted: true }), true);
   assert.equal(validateResult({ error: "invalid_presentation" }), false);
 });

@@ -579,11 +579,11 @@ test("decodeProofResult reads an object with an error member as the x401 Error O
   );
 });
 
-test("decodeProofResult reads an object without an error member as deployment-defined", () => {
+test("decodeProofResult reads an object without an error member as a custom object", () => {
   const result = agent.decodeProofResult(
-    verifier.encodeDeploymentResult({ accepted: true }),
+    verifier.encodeCustomResult({ accepted: true }),
   );
-  assert.deepEqual(result, { kind: "deployment", result: { accepted: true } });
+  assert.deepEqual(result, { kind: "custom", result: { accepted: true } });
 });
 
 test("decodeProofResult rejects an error member that is not a valid x401 Error Object", () => {
@@ -593,10 +593,10 @@ test("decodeProofResult rejects an error member that is not a valid x401 Error O
   assert.throws(() => agent.decodeProofResult(encoded), X401ValidationError);
 });
 
-test("encodeDeploymentResult rejects an error member", () => {
+test("encodeCustomResult rejects an error member", () => {
   assert.throws(
     () =>
-      verifier.encodeDeploymentResult(
+      verifier.encodeCustomResult(
         JSON.parse('{"error":"invalid_presentation"}') as never,
       ),
     X401ValidationError,
@@ -630,13 +630,13 @@ test("parseX401Payload rejects an openid4vp-v1-signed data.request that is not a
   );
 });
 
-test("encodeDeploymentResult accepts an undefined error member", () => {
-  const encoded = verifier.encodeDeploymentResult({
+test("encodeCustomResult accepts an undefined error member", () => {
+  const encoded = verifier.encodeCustomResult({
     accepted: true,
     error: undefined,
   } as never);
   assert.deepEqual(agent.decodeProofResult(encoded), {
-    kind: "deployment",
+    kind: "custom",
     result: { accepted: true },
   });
 });

@@ -26,7 +26,7 @@ export type {
   ResultArtifact,
   TokenExchangeRequest,
   TokenExchangeResponse,
-  X401DeploymentResult,
+  X401CustomResult,
   X401ErrorObject,
   X401Payload,
   X401ProofResult,

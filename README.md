@@ -265,8 +265,7 @@ const payload = verifier.buildPayload({
 ```
 
 Verify the Digital ID in the `PROOF-RESPONSE` header. Proof sends it by reference, so fetch
-`credential_result_uri` when it is set. The Agent chooses this URL, so the fetch must fail on a
-redirect.
+`credential_result_uri` when it is set. The Agent chooses this URL, so fetch it without redirects.
 
 ```js
 const artifact = verifier.decodeResultArtifact(proofResponse);
@@ -302,7 +301,7 @@ the wallet on the user's device.
 | `verifier.parseTokenExchange`        | Reads a token exchange request                                      |
 | `verifier.buildErrorObject`          | Builds a rejection                                                  |
 | `verifier.encodeErrorObject`         | Encodes a rejection for the `PROOF-RESULT` header                   |
-| `verifier.encodeDeploymentResult`    | Encodes your own object for the `PROOF-RESULT` header               |
+| `verifier.encodeCustomResult`        | Encodes your own object for the `PROOF-RESULT` header               |
 | `agent.detectProofRequirement`       | Reads the proof request from a response's headers or HTML           |
 | `agent.decodePayload`                | Decodes a `PROOF-REQUEST` header                                    |
 | `agent.getCredentialRequestOptions`  | Returns the argument for `navigator.credentials.get()`              |
